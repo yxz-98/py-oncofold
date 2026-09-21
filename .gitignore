@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cozw]
+.venv/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Build output
+dist/
+build/
+docs/_build/
+
+# Secrets
+.env
+.env.*
+
+# Input and output files
+data/
+examples/
+results/
+figures/
+
+# Editor files
+.vscode/
+.idea/
+
+# History files
+.history/
+
+# OS files
+.DS_Store
+Thumbs.db
