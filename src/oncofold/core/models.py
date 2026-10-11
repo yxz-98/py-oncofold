@@ -1,1 +1,127 @@
 """OncoFold core model definitions."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import overload
+
+import polars as pl
+
+from .helpers import _check_columns
+from .schemas import COORDS_COLUMNS, ENTRIES_COLUMNS, PROPS_COLUMNS
+
+
+@dataclass(frozen=True)
+class Reference:
+    """Reference data containing protein entries, coordinates, properties and structures.
+
+    Attributes:
+        entries: One row per protein with `gene`, `uniprot` and optional `length` columns.
+        structs: Dict of structure files path or URL.
+        coords: One row per residue with `uniprot`, `aa_pos`, `nt_start`, `nt_end`
+            and optional `aa_ref` columns.
+        props: One row per residue with `uniprot`, `aa_pos`, `state`
+            and optional `background_rate` columns.
+    """
+
+    entries: pl.LazyFrame
+    structs: dict[str, Path | str | None]
+    coords: pl.LazyFrame | None = None
+    props: pl.LazyFrame | None = None
+
+    def __post_init__(self) -> None:
+        """Check attributes."""
+        _check_columns(ENTRIES_COLUMNS, self.entries)
+        _check_columns(COORDS_COLUMNS, self.coords) if self.coords is not None else None
+        _check_columns(PROPS_COLUMNS, self.props) if self.props is not None else None
+
+    @overload
+    def has(self, v: str) -> bool: ...
+
+    @overload
+    def has(self, v: list[str]) -> list[bool]: ...
+
+    def has(self, v: str | list[str]) -> bool | list[bool]:
+        """Check whether the given value(s) is present in the `entries`.
+
+        Args:
+            v: Value(s) to look up; either Hugo symbol or UniProt accession.
+
+        Returns:
+            A boolean or list per given value.
+            `True` if the value is found in the `entries`, `False` otherwise.
+        """
+        if isinstance(v, str):
+            is_str = True
+            v = [v]
+        else:
+            is_str = False
+
+        all_values = (
+            self.entries.select(pl.concat([pl.col("gene"), pl.col("uniprot")]))
+            .unique()
+            .collect(engine="streaming")
+            .to_series()
+            .to_list()
+        )
+
+        masks = [i in all_values for i in v]
+
+        return masks[0] if is_str else masks
+
+    def span(self) -> pl.LazyFrame:
+        """Get contiguous regions to highlight by state > 0.
+
+        Returns:
+            A `LazyFrame` with the start and end positions of regions to highlight
+            with `uniprot`, `start` and `end` columns.
+        """
+        if self.props is None:
+            raise ValueError("Properties data is required to get the span.")
+
+        return (
+            self.props.filter(pl.col("state") > 0)
+            .sort("uniprot", "aa_pos")
+            .with_columns(
+                span=(pl.col("aa_pos").diff().over("uniprot") != 1).fill_null(True).cum_sum()
+            )
+            .group_by("uniprot", "span")
+            .agg(start=pl.col("aa_pos").min(), end=pl.col("aa_pos").max())
+            .drop("span")
+            .sort("uniprot", "start")
+        )
+
+    def subset(self, v: str | list[str]) -> Reference:
+        """Subset the `Reference` by given value(s).
+
+        Args:
+            v: Value(s) to subset by; either Hugo symbol or UniProt accession.
+
+        Returns:
+            A new `Reference` subset instance for given value(s).
+            Values not in `entries` are ignored.
+            No match returns an empty `Reference` instance.
+        """
+        if isinstance(v, str):
+            v = [v]
+        masks = self.has(v)
+        v_exist = [x for x, m in zip(v, masks, strict=True) if m]
+
+        maps = self.entries.select("gene", "uniprot").unique().collect(engine="streaming")
+        uniprot = {
+            x["uniprot"]
+            for x in maps.iter_rows(named=True)
+            if x["uniprot"] in v_exist or x["gene"] in v_exist
+        }
+
+        return Reference(
+            self.entries.filter(pl.col("uniprot").is_in(uniprot)),
+            {key: value for key, value in self.structs.items() if key in uniprot},
+            (
+                self.coords.filter(pl.col("uniprot").is_in(uniprot))
+                if self.coords is not None
+                else None
+            ),
+            self.props.filter(pl.col("uniprot").is_in(uniprot)) if self.props is not None else None,
+        )
