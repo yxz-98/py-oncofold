@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import overload
+from typing import overload, override
+from warnings import warn
 
 import polars as pl
 
 from .helpers import _check_columns
-from .schemas import COORDS_COLUMNS, ENTRIES_COLUMNS, MUTATION_COLUMNS, PROPS_COLUMNS
+from .schemas import (
+    COORDS_COLUMNS,
+    ENTRIES_COLUMNS,
+    MUTATION_COLUMNS,
+    PROPS_COLUMNS,
+    RESULTS_COMPARE_COLUMNS,
+    RESULTS_ENRICH_COLUMNS,
+)
 
 
 @dataclass(frozen=True)
@@ -169,3 +178,85 @@ class Mutation:
             self.frame.filter(pl.col("Hugo_Symbol").is_in(v)),
             label=self.label if label is None else label,
         )
+
+
+class Exportable(ABC):
+    """Base class for OncoFold exportable objects."""
+
+    @abstractmethod
+    def save(self, path: Path | str) -> None:
+        """Save the object to a file.
+
+        Args:
+            path: Path to save the object to with extension.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class Result(Exportable):
+    """Base class for OncoFold statistical results.
+
+    Attributes:
+        frame: A `DataFrame` containing the result.
+    """
+
+    frame: pl.DataFrame
+
+    @abstractmethod
+    def __post_init__(self) -> None:
+        """Check attributes."""
+        ...
+
+    @abstractmethod
+    def top(self, n: int = 10, by: str | None = None, descending: bool = False) -> pl.DataFrame:
+        """Get top significant `n` rows ranked by given column.
+
+        Args:
+            n: Number of rows to return.
+            by: Column to rank by.
+            descending: Whether to sort in descending order.
+
+        Returns:
+            A `DataFrame` with the top significant `n` rows ranked by given column.
+        """
+        ...
+
+    def save(self, path: Path | str) -> None:
+        """Save the result to a CSV file.
+
+        Args:
+            path: Path to save the result to with extension.
+        """
+        self.frame.write_csv(path, include_header=True)
+
+
+class EnrichResult(Result):
+    """Enrichment result."""
+
+    @override
+    def __post_init__(self) -> None:
+        _check_columns(RESULTS_ENRICH_COLUMNS, self.frame)
+        if self.frame.is_empty():
+            warn("No enrichment results found.", stacklevel=3)
+
+    @override
+    def top(self, n: int = 10, by: str | None = None, descending: bool = False) -> pl.DataFrame:
+        if by is None:
+            by = "fdr_over_bg" if "fdr_over_bg" in self.frame.columns else "fdr_over_rest"
+
+        return self.frame.sort(by, descending=descending).head(n)
+
+
+class CompareResult(Result):
+    """Comparison result."""
+
+    @override
+    def __post_init__(self) -> None:
+        _check_columns(RESULTS_COMPARE_COLUMNS, self.frame)
+        if self.frame.is_empty():
+            warn("No comparison results found.", stacklevel=3)
+
+    @override
+    def top(self, n: int = 10, by: str | None = None, descending: bool = False) -> pl.DataFrame:
+        return self.frame.sort(by or "q_value", descending=descending).head(n)

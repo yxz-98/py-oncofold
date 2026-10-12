@@ -12,3 +12,11 @@ MUTATION_COLUMNS = {
     "Start_Position",
     "End_Position",
 }  # optional: "HGVSp", "HGVSp_Short", "Variant_Classification"
+
+# `Result` attributes
+RESULTS_COLUMNS = {"uniprot", "gene"}
+RESULTS_ENRICH_COLUMNS = RESULTS_COLUMNS | {
+    "p_over_rest",
+    "fdr_over_rest",
+}  # optional: "p_over_bg", "fdr_over_bg", "fold_change", "log2fc"
+RESULTS_COMPARE_COLUMNS = RESULTS_COLUMNS | {"fold_change", "log2fc", "p_value", "q_value"}
