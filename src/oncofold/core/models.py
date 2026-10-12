@@ -9,7 +9,7 @@ from typing import overload
 import polars as pl
 
 from .helpers import _check_columns
-from .schemas import COORDS_COLUMNS, ENTRIES_COLUMNS, PROPS_COLUMNS
+from .schemas import COORDS_COLUMNS, ENTRIES_COLUMNS, MUTATION_COLUMNS, PROPS_COLUMNS
 
 
 @dataclass(frozen=True)
@@ -124,4 +124,48 @@ class Reference:
                 else None
             ),
             self.props.filter(pl.col("uniprot").is_in(uniprot)) if self.props is not None else None,
+        )
+
+
+@dataclass(frozen=True)
+class Mutation:
+    """Mutation data containing Hugo symbol and label.
+
+    Attributes:
+        frame: One row per mutation: `Hugo_Symbol`, `Start_Position`, `End_Position`
+            and optional `HGVSp`, `HGVSp_Short`, `Variant_Classification`
+        label: Optional label to assign to the mutation cohort.
+    """
+
+    frame: pl.LazyFrame
+    label: str | None = None
+
+    def __post_init__(self) -> None:
+        """Check attributes."""
+        _check_columns(MUTATION_COLUMNS, self.frame)
+        if self.label == "":
+            raise ValueError("Provided label cannot be empty string.")
+
+    def subset(self, v: str | list[str] | Reference, label: str | None = None) -> Mutation:
+        """Subset the `Mutation` by given value(s).
+
+        Args:
+            v: Value(s) to subset by; accepts only Hugo symbol(s).
+                Or a `Reference` instance to subset for reference protein(s).
+            label: Label to assign to the `Mutation` subset instance.
+                Default to inherit from parent `Mutation` instance.
+
+        Returns:
+            A new `Mutation` subset instance for given value(s).
+            Values not in `frame` are ignored.
+            No match returns an empty `Mutation` instance.
+        """
+        if isinstance(v, str):
+            v = [v]
+        elif isinstance(v, Reference):
+            v = v.entries.select("gene").unique().collect(engine="streaming").to_series().to_list()
+
+        return Mutation(
+            self.frame.filter(pl.col("Hugo_Symbol").is_in(v)),
+            label=self.label if label is None else label,
         )
