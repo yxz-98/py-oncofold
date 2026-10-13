@@ -1,0 +1,97 @@
+"""Annotate MAF rows with per-residue SMR context."""
+
+from warnings import warn
+
+import polars as pl
+
+from .models import Mutation, Reference
+
+
+def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
+    """Annotate a MAF with protein coordinates and SMR information.
+
+    When building mutation-protein coordinates from HGVSp/HGVSp_Short columns,
+    positions over protein length are dropped with warning.
+
+    Args:
+        mutation: `Mutation` object to annotate.
+        reference: `Reference` object to use for annotation.
+
+    Returns:
+        `pl.LazyFrame` with additional columns:
+
+        | `aa_pos`: Amino acid position
+        | `nt_start`: Nucleotide start position
+        | `nt_end`: Nucleotide end position
+        | `background_rate`: Background rate (if `Reference.props` is provided)
+        | `state`: SMR state (if `Reference.props` is provided)
+        | `in_smr`: Whether the mutation is in SMR (if `Reference.props` is provided)
+    """
+    mutation_cols = mutation.frame.collect_schema().names()
+    hgvsp_col = next((c for c in ("HGVSp", "HGVSp_Short") if c in mutation_cols), None)
+
+    maps = dict(reference.entries.select("gene", "uniprot").collect().iter_rows())
+    mutation_subset = mutation.frame.filter(
+        pl.col("Start_Position") == pl.col("End_Position")
+    ).with_columns(
+        uniprot=pl.col("Hugo_Symbol")
+        .str.split(";")
+        .list.first()
+        .replace_strict(maps, default=None),
+    )
+
+    hgvsp = None
+    if hgvsp_col is not None:
+        hgvsp = (
+            mutation_subset.with_columns(
+                aa_pos=pl.col(hgvsp_col).str.extract(r"p\.[A-Za-z*]+(\d+)").cast(pl.Int64),
+            )
+            .drop_nulls(["uniprot", "aa_pos"])
+            .group_by(["uniprot", "aa_pos"])
+            .agg(
+                nt_start=pl.col("Start_Position").min(),
+                nt_end=pl.col("End_Position").max(),
+            )
+        )
+        if reference.coords is not None:
+            hgvsp = hgvsp.join(
+                reference.coords.select("uniprot").unique(), on="uniprot", how="anti"
+            )
+
+        if "length" in reference.entries.collect_schema().names():
+            hgvsp = hgvsp.join(
+                reference.entries.select("uniprot", "length"), on="uniprot", how="left"
+            )
+            overflow = (pl.col("aa_pos") > pl.col("length")).fill_null(False)
+
+            if not hgvsp.filter(overflow).head(1).collect().is_empty():
+                warn("Dropped HGVSp positions over protein length", stacklevel=2)
+
+            hgvsp = hgvsp.filter(~overflow).drop("length")
+
+    coords = reference.coords
+    if hgvsp is not None:
+        coords = hgvsp if coords is None else pl.concat([coords, hgvsp], how="diagonal_relaxed")
+    if coords is None:
+        raise ValueError(
+            "Mutation-protein coordinates annotation cannot be done. "
+            "Either ensure `Reference.coords` is not `None` or `Mutation.frame` has "
+            "`HGVSp` or `HGVSp_Short` columns."
+        )
+
+    annotated_frame = mutation_subset.join(
+        coords.with_columns(pos=pl.int_ranges("nt_start", pl.col("nt_end") + 1)).explode("pos"),
+        how="left",
+        left_on=["uniprot", "Start_Position"],
+        right_on=["uniprot", "pos"],
+    ).drop_nulls("aa_pos")
+
+    if reference.props is not None:
+        annotated_frame = annotated_frame.join(
+            reference.props,
+            how="left",
+            left_on=["uniprot", "aa_pos"],
+            right_on=["uniprot", "aa_pos"],
+        ).with_columns(in_smr=pl.col("state") > 0)
+
+    return annotated_frame
