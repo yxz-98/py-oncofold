@@ -20,7 +20,7 @@ def fetch_protein_length(uniprot: str) -> int | None:
         with urlopen(f"{UNIPROT_API}/{uniprot}.json?fields=length", timeout=30) as response:
             return json.load(response)["sequence"]["length"]
     except HTTPError as e:
-        if e.code == 404:
+        if e.code in (404, 400):
             return None
         raise
 
@@ -40,7 +40,7 @@ def fetch_gene_name(uniprot: str) -> str | None:
         with urlopen(f"{UNIPROT_API}/{uniprot}.json?fields=gene_names", timeout=30) as response:
             genes = json.load(response).get("genes", [])
     except HTTPError as e:
-        if e.code == 404:
+        if e.code in (404, 400):
             return None
         raise
 

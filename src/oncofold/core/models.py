@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import overload, override
 from warnings import warn
@@ -26,18 +26,19 @@ class Reference:
     """Reference data containing protein entries, coordinates, properties and structures.
 
     Attributes:
-        entries: One row per protein with `gene`, `uniprot` and optional `length` columns.
-        structs: Dict of structure files path or URL.
+        entries: One row per protein with `uniprot`, `gene` and optional `length` columns.
         coords: One row per residue with `uniprot`, `aa_pos`, `nt_start`, `nt_end`
             and optional `aa_ref` columns.
         props: One row per residue with `uniprot`, `aa_pos`, `state`
             and optional `background_rate` columns.
+        structs: Dict of structure file paths or URLs keyed by UniProt accession.
+            Structures that are `None` or missing are fetched from AlphaFold.
     """
 
     entries: pl.LazyFrame
-    structs: dict[str, Path | str | None]
     coords: pl.LazyFrame | None = None
     props: pl.LazyFrame | None = None
+    structs: dict[str, Path | str | None] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Check attributes."""
@@ -126,13 +127,13 @@ class Reference:
 
         return Reference(
             self.entries.filter(pl.col("uniprot").is_in(uniprot)),
-            {key: value for key, value in self.structs.items() if key in uniprot},
             (
                 self.coords.filter(pl.col("uniprot").is_in(uniprot))
                 if self.coords is not None
                 else None
             ),
             self.props.filter(pl.col("uniprot").is_in(uniprot)) if self.props is not None else None,
+            {key: value for key, value in self.structs.items() if key in uniprot},
         )
 
 

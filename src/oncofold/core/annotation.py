@@ -65,7 +65,7 @@ def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
             overflow = (pl.col("aa_pos") > pl.col("length")).fill_null(False)
 
             if not hgvsp.filter(overflow).head(1).collect().is_empty():
-                warn("Dropped HGVSp positions over protein length", stacklevel=2)
+                warn("Dropped HGVSp positions over protein length.", stacklevel=2)
 
             hgvsp = hgvsp.filter(~overflow).drop("length")
 
@@ -79,8 +79,12 @@ def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
             "`HGVSp` or `HGVSp_Short` columns."
         )
 
+    coords = coords.with_columns(pos=pl.int_ranges("nt_start", pl.col("nt_end") + 1)).explode(
+        "pos", empty_as_null=True
+    )
+
     annotated_frame = mutation_subset.join(
-        coords.with_columns(pos=pl.int_ranges("nt_start", pl.col("nt_end") + 1)).explode("pos"),
+        coords,
         how="left",
         left_on=["uniprot", "Start_Position"],
         right_on=["uniprot", "pos"],

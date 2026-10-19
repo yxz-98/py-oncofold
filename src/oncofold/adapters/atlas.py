@@ -1,5 +1,6 @@
 """OncoFold atlas adapter."""
 
+from collections.abc import Iterable
 from hashlib import file_digest
 from importlib.metadata import version
 from pathlib import Path
@@ -10,6 +11,10 @@ from urllib.request import urlretrieve
 import polars as pl
 import validators
 from platformdirs import user_cache_dir
+from polars._dependencies import pandas as pd
+
+from ..core.schemas import COORDS_COLUMNS, ENTRIES_COLUMNS, PROPS_COLUMNS
+from ..services.loaders import ReferenceLoader, ReferenceTIn, ReferenceTOut
 
 DEFAULT_ATLAS_URL = "https://storage.googleapis.com/oncofold-download/oncofold-atlas-v1.0.tsv.gz"
 DEFAULT_ATLAS_CHECKSUM = "SHA256_CHECKSUM"
@@ -19,7 +24,11 @@ CACHE_DIR = Path(
 ).resolve()
 
 
-def cache_atlas(url: str | None = None, cache_dir: str | Path | None = None) -> Path:
+def cache_atlas(
+    url: str | None = None,
+    cache_dir: str | Path | None = None,
+    checksum: str | None = None,
+) -> Path:
     """Cache the atlas in the cache directory.
 
     Args:
@@ -35,6 +44,10 @@ def cache_atlas(url: str | None = None, cache_dir: str | Path | None = None) -> 
             | macOS: ~/Library/Caches/oncofold
             | Windows: %LOCALAPPDATA%/oncofold
 
+        checksum: The checksum of the atlas file. OncoFold's atlas will be checked
+            automatically and anything provided will be ignored.
+            Custom atlas will only be checked if the `checksum` is provided.
+
     Returns:
         The path to the cached atlas file. If atlas is already cached,
         the path to the cached file will be returned.
@@ -44,27 +57,36 @@ def cache_atlas(url: str | None = None, cache_dir: str | Path | None = None) -> 
     else:
         cache_dir = Path(cache_dir).resolve() if isinstance(cache_dir, str) else cache_dir
 
+    oncofold_atlas = False
     if url is None:
         url = DEFAULT_ATLAS_URL
+        oncofold_atlas = True
     if url == DEFAULT_ATLAS_URL:
         atlas = cache_dir / Path(urlparse(url).path).name
         if atlas.exists():
-            with open(atlas, "rb") as f:
-                if file_digest(f, "sha256").hexdigest() == DEFAULT_ATLAS_CHECKSUM:
-                    return atlas
-                else:
-                    atlas.unlink()
+            if _checksum(atlas, DEFAULT_ATLAS_CHECKSUM, raise_error=False):
+                return atlas
+            else:
+                atlas.unlink()
+                oncofold_atlas = True
     elif not validators.url(url):
-        raise ValueError("Invalid Atlas URL. Please provide a valid URL to the Atlas file.")
+        raise ValueError("Invalid atlas URL. Please provide a valid URL to the atlas file.")
 
     if not cache_dir.exists():
         cache_dir.mkdir(parents=True, exist_ok=True)
     local_path, _ = urlretrieve(url, cache_dir / Path(urlparse(url).path).name)
 
+    if oncofold_atlas:
+        _checksum(Path(local_path), DEFAULT_ATLAS_CHECKSUM, raise_error=True)
+    elif checksum is not None:
+        _checksum(Path(local_path), checksum, raise_error=True)
+
     return Path(local_path)
 
 
-def load_atlas(atlas: str | Path | None = None) -> pl.LazyFrame:
+def load_atlas(
+    atlas: str | Path | pl.LazyFrame | pl.DataFrame | pd.DataFrame | None = None,
+) -> pl.LazyFrame:
     """Load OncoFold atlas from a path, a URL or the default download.
 
     Args:
@@ -81,13 +103,104 @@ def load_atlas(atlas: str | Path | None = None) -> pl.LazyFrame:
             | length: Amino acid length (optional)
             | aa_pos: Amino acid position number
             | aa_ref: Reference amino acid (optional)
-            | nt_start: Nucleotide start position
-            | nt_end: Nucleotide end position
+            | genome_pos: One genome position per row
             | background_rate: Background rate (optional)
             | state: Amino acid state for determining region of interest
     """
     if validators.url(atlas) or atlas is None:
         atlas = cache_atlas(cast(str | None, atlas))
-    atlas = Path(atlas) if isinstance(atlas, str) else atlas
 
-    return pl.scan_csv(str(atlas), separator="\t")
+    if isinstance(atlas, pd.DataFrame):
+        atlas = pl.from_pandas(atlas).lazy()
+    elif isinstance(atlas, pl.DataFrame):
+        atlas = atlas.lazy()
+    elif isinstance(atlas, pl.LazyFrame):
+        pass
+    else:
+        atlas = Path(atlas) if isinstance(atlas, str) else atlas
+        atlas = pl.scan_csv(str(atlas.resolve()), separator="\t")
+
+    return atlas
+
+
+def _checksum(file: Path, checksum: str, raise_error: bool = True) -> bool:
+    """Check if the file checksum is valid."""
+    with open(file, "rb") as f:
+        if file_digest(f, "sha256").hexdigest() != checksum:
+            if raise_error:
+                raise ValueError("Invalid atlas checksum.")
+            else:
+                return False
+
+    return True
+
+
+class AtlasLoader(ReferenceLoader):
+    """Load reference data from an Atlas file.
+
+    The Atlas file will be split into entries, coords and props.
+    Rows will be dropped if all of the required columns are null.
+    """
+
+    def __call__(self, data: ReferenceTIn = None) -> ReferenceTOut:
+        """Load reference data from an Atlas file."""
+        atlas_tb = load_atlas(data)
+        entries_cols = self._exist_cols(atlas_tb, ENTRIES_COLUMNS.union({"length"}))
+        coords_cols = self._exist_cols(atlas_tb, COORDS_COLUMNS.union({"aa_ref"}))
+        props_cols = self._exist_cols(atlas_tb, PROPS_COLUMNS.union({"background_rate"}))
+
+        entries = self._drop_nulls(
+            self._add_optional_columns(atlas_tb.select(entries_cols).unique(), ["length"]),
+            list(ENTRIES_COLUMNS),
+        )
+        coords = (
+            self._drop_nulls(
+                self._add_optional_columns(atlas_tb.select(coords_cols), ["aa_ref"]),
+                list(COORDS_COLUMNS),
+            )
+            .group_by(["uniprot", "aa_pos"])
+            .agg(
+                genome_pos=pl.col("genome_pos").unique().sort(),
+                aa_ref=pl.col("aa_ref").first(),
+            )
+        )
+        props = (
+            self._drop_nulls(
+                self._add_optional_columns(atlas_tb.select(props_cols), ["background_rate"]),
+                list(PROPS_COLUMNS),
+            )
+            .group_by(["uniprot", "aa_pos"])
+            .agg(
+                background_rate=pl.when(pl.col("background_rate").count() > 0).then(
+                    pl.col("background_rate").sum()
+                ),
+                state=pl.col("state").max(),
+            )
+        )
+
+        return (
+            entries,
+            None if coords.head(1).collect().is_empty() else coords,
+            None if props.head(1).collect().is_empty() else props,
+        )
+
+    @staticmethod
+    def _exist_cols(frame: pl.LazyFrame, required_cols: Iterable[str]) -> list[str]:
+        """Return frame columns that are in the required columns."""
+        if not isinstance(required_cols, list):
+            required_cols = list(required_cols)
+
+        return [c for c in frame.collect_schema().names() if c in required_cols]
+
+    @staticmethod
+    def _add_optional_columns(frame: pl.LazyFrame, optional_cols: list[str]) -> pl.LazyFrame:
+        """Add optional columns to the frame if missing, else keep existing values."""
+        if missing_cols := [c for c in optional_cols if c not in frame.collect_schema().names()]:
+            return frame.with_columns([pl.lit(None).alias(col) for col in missing_cols])
+
+        return frame
+
+    @staticmethod
+    def _drop_nulls(frame: pl.LazyFrame, required_cols: list[str]) -> pl.LazyFrame:
+        """Drop a row only when all of the required columns are null."""
+        return frame.filter(pl.any_horizontal(pl.col(required_cols).is_not_null()))

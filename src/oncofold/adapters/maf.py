@@ -2,12 +2,11 @@
 
 import re
 from pathlib import Path
-from typing import override
 
 import polars as pl
 from polars._dependencies import pandas as pd
 
-from ..services.build import MutationLoader
+from ..services.loaders import MutationLoader, MutationTIn
 
 MAF_COLUMNS_MAPPING = {
     "Hugo_Symbol": [
@@ -111,8 +110,6 @@ def load_maf(maf: str | Path | pl.LazyFrame | pl.DataFrame | pd.DataFrame) -> pl
 class MAFLoader(MutationLoader):
     """Load mutations from a MAF file or frame."""
 
-    @override
-    def __call__(
-        self, data: str | Path | pl.LazyFrame | pl.DataFrame | pd.DataFrame
-    ) -> pl.LazyFrame:
+    def __call__(self, data: MutationTIn) -> pl.LazyFrame:
+        """Load mutations from a MAF file or frame."""
         return load_maf(data)

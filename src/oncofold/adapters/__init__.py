@@ -1,7 +1,7 @@
 """OncoFold file and web service adapters."""
 
 from .alphafold import load_alphafold
-from .atlas import cache_atlas, load_atlas
+from .atlas import AtlasLoader, cache_atlas, load_atlas
 from .chimerax import render_structure as chimerax_render
 from .chimerax import send_cmds as chimerax_send
 from .hgnc import fetch_uniprot_accession
@@ -11,6 +11,7 @@ from .pdb import check_pdb, load_pdb
 from .uniprot import fetch_gene_name, fetch_protein_length
 
 __all__ = [
+    "AtlasLoader",
     "MAFLoader",
     "cache_atlas",
     "check_pdb",
