@@ -260,9 +260,14 @@ class EnrichResult(Result):
     @override
     def top(self, n: int = 10, by: str | None = None, descending: bool = False) -> pl.DataFrame:
         if by is None:
-            by = "fdr_over_bg" if "fdr_over_bg" in self.frame.columns else "fdr_over_rest"
+            by = (
+                "fdr_over_bg"
+                if "fdr_over_bg" in self.frame.columns
+                and self.frame["fdr_over_bg"].null_count() < self.frame.height
+                else "fdr_over_rest"
+            )
 
-        return self.frame.sort(by, descending=descending).head(n)
+        return self.frame.sort(by, descending=descending, nulls_last=True).head(n)
 
 
 class CompareResult(Result):
@@ -276,4 +281,4 @@ class CompareResult(Result):
 
     @override
     def top(self, n: int = 10, by: str | None = None, descending: bool = False) -> pl.DataFrame:
-        return self.frame.sort(by or "q_value", descending=descending).head(n)
+        return self.frame.sort(by or "q_value", descending=descending, nulls_last=True).head(n)

@@ -12,6 +12,8 @@ from .schemas import MUTATION_COLUMNS
 def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
     """Annotate a MAF with protein coordinates and SMR information.
 
+    Only SNVs are considered.
+
     When building mutation-protein coordinates from HGVSp/HGVSp_Short columns,
     positions over protein length are dropped with warning.
 
@@ -25,6 +27,7 @@ def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
         | `Hugo_Symbol`: Hugo Symbol
         | `Start_Position`: Start position
         | `End_Position`: End position
+        | `HGVSp`, `HGVSp_Short`: Protein change (if present)
         | `uniprot`: UniProt accession
         | `aa_pos`: Amino acid position
         | `background_rate`: Background rate (if `Reference.props` is provided)
@@ -40,16 +43,28 @@ def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
     mutation_cols = mutation.frame.collect_schema().names()
     hgvsp_col = next((c for c in ("HGVSp", "HGVSp_Short") if c in mutation_cols), None)
 
+    # Keep only SNVs
+    mutation_subset = mutation.frame.filter(pl.col("Start_Position") == pl.col("End_Position"))
+    if all(c in mutation_cols for c in ("Reference_Allele", "Tumor_Seq_Allele2")):
+        mutation_subset = mutation_subset.filter(
+            pl.when(
+                pl.col("Reference_Allele").str.contains("^[ACGT]$")
+                & pl.col("Tumor_Seq_Allele2").str.contains("^[ACGT]$")
+                & (pl.col("Reference_Allele") != pl.col("Tumor_Seq_Allele2"))
+            )
+            .then(True)
+            .otherwise(False)
+        )
+
     maps = dict(reference.entries.select("gene", "uniprot").collect().iter_rows())
-    mutation_subset = mutation.frame.filter(
-        pl.col("Start_Position") == pl.col("End_Position")
-    ).with_columns(
+    mutation_subset = mutation_subset.with_columns(
         uniprot=pl.col("Hugo_Symbol")
         .str.split(";")
         .list.first()
         .replace_strict(maps, default=None),
     )
 
+    # HGVSp supplement to reference.coords
     hgvsp = None
     if hgvsp_col is not None:
         hgvsp = (
@@ -105,6 +120,8 @@ def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
     asking_cols = [
         *list(MUTATION_COLUMNS),
         mutation.sample_col,
+        "HGVSp",
+        "HGVSp_Short",
         "uniprot",
         "aa_pos",
         "background_rate",
