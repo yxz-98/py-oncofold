@@ -10,11 +10,12 @@ from adjustText import adjust_text
 from matplotlib.axes import Axes
 
 from ...core import Result
+from .helpers import SigColType, _default_sig_col, _neg_log10_label
 
 
 def volcano(
     result: Result,
-    y: Literal["fdr_over_bg", "fdr_over_rest", "q_value"] | None = None,
+    y: SigColType | None = None,
     y_threshold: float = 0.05,
     x: Literal["log2fc", "fold_change"] = "log2fc",
     x_threshold: float = 1.0,
@@ -51,16 +52,7 @@ def volcano(
         raise ValueError(f"Column {x!r} not found in `result.frame`.")
     if y is not None and y not in result.frame.columns:
         raise ValueError(f"Column {y!r} not found in `result.frame`.")
-    y = y or next(
-        (
-            c
-            for c in ("fdr_over_bg", "fdr_over_rest", "q_value")
-            if c in result.frame.columns and result.frame[c].null_count() < result.frame.height
-        ),
-        None,
-    )
-    if y is None:
-        raise ValueError("No significance column found in `result.frame`.")
+    y = y or _default_sig_col(result)
 
     df = (
         result.frame.select(
@@ -143,9 +135,7 @@ def volcano(
     )
 
     x_label = x.replace("_", " ").title()
-    y_label = (
-        rf"$-\log_{{10}}$({y.replace('value', '').replace('_', ' ').title().replace('Fdr', 'FDR')})"
-    )
+    y_label = _neg_log10_label(y)
     ax.set_xlabel(x_label, fontsize=11)
     ax.set_ylabel(y_label, fontsize=11)
 
