@@ -1,10 +1,12 @@
 """Annotate MAF rows with per-residue SMR context."""
 
+import weakref
 from warnings import warn
 
 import polars as pl
 
 from .models import Mutation, Reference
+from .schemas import MUTATION_COLUMNS
 
 
 def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
@@ -18,15 +20,23 @@ def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
         reference: `Reference` object to use for annotation.
 
     Returns:
-        `pl.LazyFrame` with additional columns:
+        `pl.LazyFrame` with `Mutation.frame` columns OncoFold uses, plus:
 
+        | `Hugo_Symbol`: Hugo Symbol
+        | `Start_Position`: Start position
+        | `End_Position`: End position
+        | `uniprot`: UniProt accession
         | `aa_pos`: Amino acid position
-        | `nt_start`: Nucleotide start position
-        | `nt_end`: Nucleotide end position
         | `background_rate`: Background rate (if `Reference.props` is provided)
         | `state`: SMR state (if `Reference.props` is provided)
         | `in_smr`: Whether the mutation is in SMR (if `Reference.props` is provided)
     """
+    # Check the cache
+    if ((ref_id := id(reference)) in mutation._annotated) and (
+        mutation._annotated[ref_id][0]() is reference
+    ):
+        return mutation._annotated[ref_id][1]
+
     mutation_cols = mutation.frame.collect_schema().names()
     hgvsp_col = next((c for c in ("HGVSp", "HGVSp_Short") if c in mutation_cols), None)
 
@@ -48,10 +58,7 @@ def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
             )
             .drop_nulls(["uniprot", "aa_pos"])
             .group_by(["uniprot", "aa_pos"])
-            .agg(
-                nt_start=pl.col("Start_Position").min(),
-                nt_end=pl.col("End_Position").max(),
-            )
+            .agg(genome_pos=pl.col("Start_Position").unique().sort())
         )
         if reference.coords is not None:
             hgvsp = hgvsp.join(
@@ -79,15 +86,11 @@ def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
             "`HGVSp` or `HGVSp_Short` columns."
         )
 
-    coords = coords.with_columns(pos=pl.int_ranges("nt_start", pl.col("nt_end") + 1)).explode(
-        "pos", empty_as_null=True
-    )
-
     annotated_frame = mutation_subset.join(
-        coords,
+        coords.explode("genome_pos", empty_as_null=True),
         how="left",
         left_on=["uniprot", "Start_Position"],
-        right_on=["uniprot", "pos"],
+        right_on=["uniprot", "genome_pos"],
     ).drop_nulls("aa_pos")
 
     if reference.props is not None:
@@ -97,5 +100,20 @@ def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
             left_on=["uniprot", "aa_pos"],
             right_on=["uniprot", "aa_pos"],
         ).with_columns(in_smr=pl.col("state") > 0)
+
+    # Cache the result
+    asking_cols = [
+        *list(MUTATION_COLUMNS),
+        mutation.sample_col,
+        "uniprot",
+        "aa_pos",
+        "background_rate",
+        "state",
+        "in_smr",
+    ]
+    keep_cols = [c for c in asking_cols if c in annotated_frame.collect_schema().names()]
+    annotated_frame = annotated_frame.select(keep_cols).collect(engine="streaming").lazy()
+    mutation._annotated[ref_id] = (weakref.ref(reference), annotated_frame)
+    weakref.finalize(reference, mutation._annotated.pop, ref_id, None)
 
     return annotated_frame

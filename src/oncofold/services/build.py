@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 def build_mutation(
     loader: MutationLoader,
     data: MutationTIn,
+    sample_col: str = "Tumor_Sample_Barcode",
     label: str | None = None,
     genes: str | Sequence[str] | None = None,
 ) -> Mutation:
@@ -25,6 +26,7 @@ def build_mutation(
     Args:
         loader: The loader to use to build the `Mutation` object.
         data: The data to load from.
+        sample_col: The column containing sample/donor unique identifiers.
         label: The label to assign to the `Mutation` object as cohort name.
         genes: The genes to filter the `Mutation` object by Hugo symbol.
 
@@ -40,7 +42,7 @@ def build_mutation(
     if label is None and isinstance(data, (str, Path)):
         label = Path(data).stem
 
-    return Mutation(frame, label=label)
+    return Mutation(frame, sample_col=sample_col, label=label)
 
 
 def build_reference(

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import overload, override
 from warnings import warn
+from weakref import ReferenceType
 
 import polars as pl
 
@@ -27,7 +28,7 @@ class Reference:
 
     Attributes:
         entries: One row per protein with `uniprot`, `gene` and optional `length` columns.
-        coords: One row per residue with `uniprot`, `aa_pos`, `nt_start`, `nt_end`
+        coords: One row per residue with `uniprot`, `aa_pos`, `genome_pos`
             and optional `aa_ref` columns.
         props: One row per residue with `uniprot`, `aa_pos`, `state`
             and optional `background_rate` columns.
@@ -144,15 +145,29 @@ class Mutation:
     Attributes:
         frame: One row per mutation: `Hugo_Symbol`, `Start_Position`, `End_Position`
             and optional `HGVSp`, `HGVSp_Short`, `Variant_Classification`
+        sample_col: The column containing sample/donor unique identifiers.
         label: Optional label to assign to the mutation cohort.
     """
 
     frame: pl.LazyFrame
+    sample_col: str = "Tumor_Sample_Barcode"
     label: str | None = None
+
+    _annotated: dict[int, tuple[ReferenceType, pl.LazyFrame]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         """Check attributes."""
         _check_columns(MUTATION_COLUMNS, self.frame)
+        try:
+            _check_columns([self.sample_col], self.frame)
+        except ValueError:
+            raise ValueError(
+                f"Sample column '{self.sample_col}' not found. "
+                "Provide a valid column via the `sample_col` argument."
+            ) from None
+
         if self.label == "":
             raise ValueError("Provided label cannot be empty string.")
 
@@ -177,6 +192,7 @@ class Mutation:
 
         return Mutation(
             self.frame.filter(pl.col("Hugo_Symbol").is_in(v)),
+            sample_col=self.sample_col,
             label=self.label if label is None else label,
         )
 
