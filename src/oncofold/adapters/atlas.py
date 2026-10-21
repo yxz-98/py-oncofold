@@ -150,7 +150,9 @@ class AtlasLoader(ReferenceLoader):
         props_cols = self._exist_cols(atlas_tb, PROPS_COLUMNS.union({"background_rate"}))
 
         entries = self._drop_nulls(
-            self._add_optional_columns(atlas_tb.select(entries_cols).unique(), ["length"]),
+            self._add_optional_columns(
+                atlas_tb.select(entries_cols).unique(maintain_order=True), ["length"]
+            ),
             list(ENTRIES_COLUMNS),
         )
         coords = (
@@ -169,7 +171,7 @@ class AtlasLoader(ReferenceLoader):
                 self._add_optional_columns(atlas_tb.select(props_cols), ["background_rate"]),
                 list(PROPS_COLUMNS),
             )
-            .group_by(["uniprot", "aa_pos"])
+            .group_by(["uniprot", "aa_pos"], maintain_order=True)
             .agg(
                 background_rate=pl.when(pl.col("background_rate").count() > 0).then(
                     pl.col("background_rate").sum()

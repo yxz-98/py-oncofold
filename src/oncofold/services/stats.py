@@ -38,7 +38,7 @@ def enrich(mutation: Mutation, reference: Reference) -> EnrichResult:
             else reference.entries
         )
         .select("uniprot", "gene", "length")
-        .unique()
+        .unique(maintain_order=True)
         .collect(engine="streaming")
     )
 

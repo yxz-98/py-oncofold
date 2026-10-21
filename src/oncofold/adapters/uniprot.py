@@ -18,7 +18,7 @@ def fetch_protein_length(uniprot: str) -> int | None:
     """
     try:
         with urlopen(f"{UNIPROT_API}/{uniprot}.json?fields=length", timeout=30) as response:
-            return json.load(response)["sequence"]["length"]
+            return json.load(response).get("sequence", {}).get("length")
     except HTTPError as e:
         if e.code in (404, 400):
             return None

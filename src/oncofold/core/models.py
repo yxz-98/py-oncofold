@@ -127,7 +127,7 @@ class Reference:
         }
 
         return Reference(
-            self.entries.filter(pl.col("uniprot").is_in(uniprot)),
+            self.entries.filter(pl.col("gene").is_in(v_exist) | pl.col("uniprot").is_in(v_exist)),
             (
                 self.coords.filter(pl.col("uniprot").is_in(uniprot))
                 if self.coords is not None

@@ -1,0 +1,269 @@
+"""Lollipop plot with SMRs and domains."""
+
+from typing import cast
+
+import matplotlib.pyplot as plt
+import numpy as np
+import polars as pl
+import seaborn as sns
+from matplotlib.axes import Axes
+from matplotlib.patches import Rectangle
+from matplotlib.ticker import MaxNLocator
+from mpl_toolkits.axes_grid1 import make_axes_locatable
+from mpl_toolkits.axes_grid1.axes_size import Fixed
+
+from ...adapters import fetch_interpro
+from ...core import Mutation, Reference
+from ...core.annotation import annotate
+from ..build import resolve_entries
+from .helpers import COLOR_SMR, DomainRow, _domain_colors, _pack_domain_into_rows
+
+# Constants
+DOMAIN_TEXT_PT = 8  # domain font size and row height
+
+
+def lollipop(
+    mutation: Mutation,
+    reference: Reference,
+    gene: str,
+    show_domains: bool = True,
+    show_domain_ids: bool = False,
+    domain_stacking_n: int = 1,
+    domain_palette: str = "hls",
+    var_col: str | None = None,
+    var_palette: str = "tab20",
+    legend: bool = True,
+    ax: Axes | None = None,
+) -> Axes:
+    """Lollipop plot with SMRs and domains for one gene in a given cohort.
+
+    SMR bands are shaded; domains are annotated on the track. Mutations are colored
+    by `var_col`. Only SNVs are shown.
+
+    Args:
+        mutation: `Mutation` object to plot.
+        reference: `Reference` object for annotation and SMR data.
+        gene: Hugo symbol or UniProt accession to plot.
+            Must be in `reference`; missing accession and length are fetched
+            from HGNC and UniProt.
+        show_domains: When True, fetch and render InterPro domain tracks.
+        show_domain_ids: Whether to show domain IDs. False shows only the domain name.
+        domain_stacking_n: Maximum number of domain rows.
+        domain_palette: Color palette for domains accepted by `seaborn.color_palette`.
+        var_col: Column in `mutation.frame` to color mutations by. `None` for no coloring.
+        var_palette: Color palette for `var_col` values accepted by `seaborn.color_palette`.
+        legend: Whether to show a legend for `var_col`.
+        ax: Existing Axes; if None, creates a 10x3.2 figure.
+
+    Returns:
+        Axes: The Axes with the plot drawn.
+    """
+    if var_col is not None and var_col not in mutation.frame.collect_schema().names():
+        raise ValueError(f"Column {var_col!r} not found in `mutation.frame`.")
+
+    reference = resolve_entries(reference.subset(gene))
+    entries_df = reference.entries.collect(engine="streaming").drop_nulls(["gene", "uniprot"])
+    if entries_df.is_empty():
+        raise ValueError(f"{gene!r} not found in `reference.entries`.")
+    gene, uniprot, length = entries_df.select("gene", "uniprot", "length").row(0)
+
+    mutation_df = annotate(mutation.subset(gene), reference).collect(engine="streaming")
+    if mutation_df.is_empty():
+        raise ValueError(f"No mutations to plot for {gene!r}.")
+
+    # Add `var_col` column
+    if var_col is not None and var_col not in mutation_df.columns:
+        keys = ["Hugo_Symbol", "Start_Position", "End_Position", mutation.sample_col]
+        mutation_df = mutation_df.join(
+            mutation.frame.select(*keys, var_col).unique().collect(engine="streaming"),
+            on=keys,
+            how="left",
+        )
+
+    # Fall back to the highest mutated position when no protein length
+    if length is None:
+        length = cast(int, mutation_df["aa_pos"].max())
+
+    domains = fetch_interpro(uniprot) if show_domains and domain_stacking_n >= 1 else []
+    highlights = (
+        None
+        if reference.props is None
+        else reference.span().collect(engine="streaming").filter(pl.col("uniprot") == uniprot)
+    )
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=(10, 3.2))
+
+    packed_domains = _pack_domain_into_rows(domains, domain_stacking_n)
+    _draw_panel(
+        mutation_df=mutation_df,
+        highlights=highlights,
+        protein_len=length,
+        domains=packed_domains,
+        var_col=var_col,
+        show_domains=show_domains if packed_domains else False,
+        show_domain_ids=show_domain_ids,
+        domain_palette=domain_palette,
+        var_palette=var_palette,
+        title=f"{gene}({uniprot}) - {length}",
+        legend=legend,
+        panel_ax=ax,
+    )
+
+    return ax
+
+
+def _draw_panel(
+    domains: list[DomainRow],
+    mutation_df: pl.DataFrame,
+    highlights: pl.DataFrame | None,
+    protein_len: int,
+    var_col: str | None,
+    show_domains: bool,
+    show_domain_ids: bool,
+    domain_palette: str,
+    var_palette: str,
+    title: str,
+    legend: bool,
+    panel_ax: Axes,
+) -> None:
+    """Draw one gene's lollipop panel into `panel_ax`.
+
+    Inherits the parameters from `lollipop()`.
+    """
+    accessions = {d[0] for _, row_domains in domains for d in row_domains}
+    domain_color_map = _domain_colors(accessions, domain_palette)
+
+    # Domain track logic
+    domain_ax = None
+    n_rows = len(domains)
+    if show_domains and domains:
+        # Each row is ~3 label lines tall
+        row_in = 3 * DOMAIN_TEXT_PT / 72  # 72 pt/in
+        domain_ax = make_axes_locatable(panel_ax).append_axes(
+            "bottom", size=Fixed(row_in * n_rows), pad=0.05, sharex=panel_ax
+        )
+
+        domain_ax.set_xlim(0, protein_len + 1)
+        domain_ax.set_ylim(0, n_rows)
+        domain_ax.set_yticks([])
+        domain_ax.tick_params(axis="x", length=0)
+        domain_ax.spines[["top", "right", "left", "bottom"]].set_visible(False)
+        domain_ax.figure.canvas.draw()  # render and transform to measure text width
+        renderer = domain_ax.figure.canvas.get_renderer()
+
+        for row, row_domains in domains:
+            for accession, name, start, end in row_domains:
+                width = end - start + 1
+                domain_ax.add_patch(
+                    Rectangle(
+                        xy=(start, row - 1),
+                        width=width,
+                        height=1.0,
+                        color=domain_color_map.get(accession, "#bbbbbb"),
+                        alpha=0.8,
+                        clip_on=False,
+                        zorder=2,
+                    )
+                )
+
+                label = name if not show_domain_ids else f"{name} - {accession}"
+                txt = domain_ax.text(
+                    x=start + width / 2,
+                    y=row - 0.5,
+                    s=label,
+                    ha="center",
+                    va="center",
+                    fontsize=DOMAIN_TEXT_PT,
+                    zorder=3,
+                    color="black",
+                )
+                box_px = abs(
+                    domain_ax.transData.transform((end, 0))[0]
+                    - domain_ax.transData.transform((start, 0))[0]
+                )
+                if txt.get_window_extent(renderer).width > box_px:
+                    # Soft-wrap labels with greedy word packing to fit the box width
+                    words = name.split()
+                    lines, current = [], words[0]
+                    for word in words[1:]:
+                        txt.set_text(f"{current} {word}")
+                        if txt.get_window_extent(renderer).width <= box_px:
+                            current = f"{current} {word}"
+                        else:
+                            lines.append(current)
+                            current = word
+                    lines.append(current)
+
+                    # Drop "-" between name and accession if lengthy
+                    if show_domain_ids:
+                        txt.set_text(f"{lines[-1]} - {accession}")
+                        if txt.get_window_extent(renderer).width <= box_px:
+                            lines[-1] = f"{lines[-1]} - {accession}"
+                        else:
+                            lines.append(accession)
+                    txt.set_text("\n".join(lines))
+
+                    # Shrink label to fit box height
+                    box_h = abs(
+                        domain_ax.transData.transform((0, 1))[1]
+                        - domain_ax.transData.transform((0, 0))[1]
+                    )
+                    ext = txt.get_window_extent(renderer)
+                    scale = min(box_px / ext.width, box_h / ext.height)
+                    if scale < 1.0:
+                        txt.set_fontsize(max(5.0, DOMAIN_TEXT_PT * scale))
+
+    # SMR shading; `end` is inclusive, residue `p` occupies [p, p + 1)
+    for row in [] if highlights is None else highlights.iter_rows(named=True):
+        start, end = int(row["start"]), int(row["end"])
+        panel_ax.axvspan(start, end + 1, color=COLOR_SMR, alpha=0.35, linewidth=0, zorder=0)
+
+    # Mutation sticks
+    counts_grouped_by = ["aa_pos"] if var_col is None else ["aa_pos", var_col]
+    ylim = 1
+    if not mutation_df.is_empty():
+        counts = mutation_df.group_by(counts_grouped_by).agg(n=pl.len())
+        var_types = (
+            [None]
+            if var_col is None
+            else sorted(counts[var_col].unique().to_list(), key=lambda v: (v is None, v))
+        )
+        var_colors = sns.color_palette(var_palette, len(var_types))
+
+        for i, var_type in enumerate(var_types):
+            var_color = "#bbbbbb"
+            if var_col is None:
+                sub = counts
+            elif var_type is None:
+                sub = counts.filter(pl.col(var_col).is_null())
+            else:
+                sub = counts.filter(pl.col(var_col) == var_type)
+                var_color = var_colors[i]
+
+            x = sub["aa_pos"].to_numpy()
+            y = sub["n"].to_numpy()
+            panel_ax.vlines(x, 0, y, colors=var_color, linewidth=1.0, alpha=0.9)
+            panel_ax.scatter(x, y, color=var_color, s=18, zorder=3, label=var_type)
+
+        ylim = max(1, int(cast(int, counts["n"].max())))
+
+    # Styling
+    if ylim >= 20:
+        panel_ax.set_yscale("function", functions=(np.sqrt, np.square))
+    panel_ax.set_xlim(1, protein_len + 1)
+    panel_ax.set_ylim(0, ylim * 1.2 + 0.5)
+    panel_ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+
+    panel_ax.set_title(title)
+    panel_ax.spines[["top", "right"]].set_visible(False)
+
+    if domain_ax is not None:
+        panel_ax.tick_params(labelbottom=False)
+
+    label_ax = domain_ax if domain_ax is not None else panel_ax
+    label_ax.set_xlabel("Amino acid position")
+    panel_ax.set_ylabel("Mutation count")
+
+    if legend and var_col is not None and not mutation_df.is_empty():
+        panel_ax.legend(frameon=False, loc="center left", bbox_to_anchor=(1.02, 0.5), fontsize=8)
