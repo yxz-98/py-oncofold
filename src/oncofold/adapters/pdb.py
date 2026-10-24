@@ -1,6 +1,37 @@
 """PDB file adapter."""
 
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+from urllib.request import urlopen
+from warnings import warn
+
+from validators import url as is_url
+
+from ..services.loaders import StructureLoader, StructureTIn
+from .alphafold import load_alphafold
+
+PROVIDERS = {
+    "alphafold": load_alphafold,
+}
+
+
+def fetch_pdb(pdb: str) -> str:
+    """Fetch a PDB file from a URL.
+
+    Args:
+        pdb: URL to PDB file. The url must be a valid PDB file URL.
+
+    Returns:
+        PDB file content.
+    """
+    if not is_url(pdb):
+        raise ValueError(f"Invalid PDB URL: {pdb}.")
+
+    with urlopen(pdb, timeout=60) as resp:
+        pdb_text = resp.read().decode("utf-8")
+
+    return pdb_text
 
 
 def load_pdb(pdb: Path | str) -> str:
@@ -37,3 +68,44 @@ def check_pdb(pdb_text: str, pdb_path: Path | str) -> None:
             _ = int(line[22:26]), float(line[30:38]), float(line[38:46]), float(line[46:54])
     except ValueError:
         raise ValueError(f"{pdb_path} has bad residue numbers or coordinates.") from None
+
+
+@dataclass
+class PDBLoader(StructureLoader):
+    """Load structure data from a PDB file, URL or UniProt accession.
+
+    The URL is must be a valid PDB file URL.
+
+    Attributes:
+        source: The source of the PDB file.
+            - None falls back to "alphafold".
+            - If `data` is a local path, this is ignored.
+            - If `data` is a UniProt accession, the PDB file is loaded from `source`.
+    """
+
+    source: Literal["alphafold"] | None = None
+
+    def __call__(self, data: StructureTIn) -> str:
+        """Load structure data from a PDB file, URL or `source`."""
+        file_type = self._load_type(data)
+
+        match file_type:
+            case "file":
+                pdb_text = load_pdb(data)
+            case "url":
+                pdb_text = fetch_pdb(str(data))
+            case "uniprot":
+                if self.source is None:
+                    warn(
+                        f"No source provided for UniProt accession: {data}. Fallback to AlphaFold.",
+                        stacklevel=2,
+                    )
+                    source = "alphafold"
+                else:
+                    source = self.source
+
+                load_source = PROVIDERS[source]
+                pdb_text = load_source(str(data))
+
+        check_pdb(pdb_text, data)
+        return pdb_text

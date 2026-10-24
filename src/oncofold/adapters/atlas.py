@@ -9,9 +9,9 @@ from urllib.parse import urlparse
 from urllib.request import urlretrieve
 
 import polars as pl
-import validators
 from platformdirs import user_cache_dir
 from polars._dependencies import pandas as pd
+from validators import url as is_url
 
 from ..core.schemas import COORDS_COLUMNS, ENTRIES_COLUMNS, PROPS_COLUMNS
 from ..services.loaders import ReferenceLoader, ReferenceTIn, ReferenceTOut
@@ -69,7 +69,7 @@ def cache_atlas(
             else:
                 atlas.unlink()
                 oncofold_atlas = True
-    elif not validators.url(url):
+    elif not is_url(url):
         raise ValueError("Invalid atlas URL. Please provide a valid URL to the atlas file.")
 
     if not cache_dir.exists():
@@ -107,7 +107,7 @@ def load_atlas(
             | background_rate: Background rate (optional)
             | state: Amino acid state for determining region of interest
     """
-    if validators.url(atlas) or atlas is None:
+    if is_url(atlas) or atlas is None:
         atlas = cache_atlas(cast(str | None, atlas))
 
     if isinstance(atlas, pd.DataFrame):

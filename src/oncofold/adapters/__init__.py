@@ -7,12 +7,13 @@ from .chimerax import send_cmds as chimerax_send
 from .hgnc import fetch_uniprot_accession
 from .interpro import fetch_interpro
 from .maf import MAFLoader
-from .pdb import check_pdb, load_pdb
+from .pdb import PDBLoader, check_pdb, load_pdb
 from .uniprot import fetch_gene_name, fetch_protein_length
 
 __all__ = [
     "AtlasLoader",
     "MAFLoader",
+    "PDBLoader",
     "cache_atlas",
     "check_pdb",
     "chimerax_render",
