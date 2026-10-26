@@ -15,6 +15,14 @@ PROVIDERS = {
     "alphafold": load_alphafold,
 }
 
+# PDB column slices of ATOM/HETATM records
+PDB_RECORD = slice(0, 6)
+PDB_RES_NAME = slice(17, 20)
+PDB_CHAIN = slice(21, 22)
+PDB_RES_NUM = slice(22, 26)
+PDB_X, PDB_Y, PDB_Z = slice(30, 38), slice(38, 46), slice(46, 54)
+PDB_BFACTOR = slice(60, 66)
+
 
 def fetch_pdb(pdb: str) -> str:
     """Fetch a PDB file from a URL.
@@ -61,11 +69,11 @@ def check_pdb(pdb_text: str, pdb_path: Path | str) -> None:
         pdb_path: The path or URL to the PDB file; only used for error messages.
     """
     atoms = [line for line in pdb_text.splitlines() if line.startswith("ATOM")]
-    if not atoms or any(len(line) < 66 for line in atoms):
-        raise ValueError(f"{pdb_path} has no ATOM records of at least 66 characters.")
+    if not atoms or any(len(line) < PDB_BFACTOR.stop for line in atoms):
+        raise ValueError(f"{pdb_path} has no ATOM records or shorter than 66 characters.")
     try:
         for line in atoms:
-            _ = int(line[22:26]), float(line[30:38]), float(line[38:46]), float(line[46:54])
+            _ = int(line[PDB_RES_NUM]), float(line[PDB_X]), float(line[PDB_Y]), float(line[PDB_Z])
     except ValueError:
         raise ValueError(f"{pdb_path} has bad residue numbers or coordinates.") from None
 
@@ -74,7 +82,7 @@ def check_pdb(pdb_text: str, pdb_path: Path | str) -> None:
 class PDBLoader(StructureLoader):
     """Load structure data from a PDB file, URL or UniProt accession.
 
-    The URL is must be a valid PDB file URL.
+    The URL must be a valid PDB file URL.
 
     Attributes:
         source: The source of the PDB file.

@@ -27,7 +27,7 @@ CHIMERAX_WINDOWS_EXECUTABLE = ["chimerax.exe", "ChimeraX.exe"]
 
 SAVE_CMD = (
     "set bgColor white; "
-    'save "{out_path}" width 1000 height 1000 supersample 3 '
+    'save "{out_path}" width 5000 height 5000 supersample 3 '
     "transparentBackground true"
 )
 
@@ -132,7 +132,7 @@ def render_structure(
     if interactive:
         subprocess.Popen(argv, start_new_session=True, creationflags=win_flags)
     else:
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=180)
         if result.returncode != 0:
             raise RuntimeError(
                 f"Failed to run ChimeraX (exit={result.returncode}).\n"

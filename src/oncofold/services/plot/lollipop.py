@@ -16,9 +16,10 @@ from ...adapters import fetch_interpro
 from ...core import Mutation, Reference
 from ...core.annotation import annotate
 from ..build import resolve_entries
-from .helpers import COLOR_SMR, DomainRow, _domain_colors, _pack_domain_into_rows
+from .helpers import DomainRow, _domain_colors, _pack_domain_into_rows
 
 # Constants
+COLOR_SMR = "#ffcc66"
 DOMAIN_TEXT_PT = 8  # domain font size and row height
 
 
