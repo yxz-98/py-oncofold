@@ -25,11 +25,8 @@ CHIMERAX_MACOS_BUNDLE = "edu.ucsf.cgl.ChimeraX"
 CHIMERAX_LINUX_EXECUTABLE = ["chimerax", "ChimeraX"]
 CHIMERAX_WINDOWS_EXECUTABLE = ["chimerax.exe", "ChimeraX.exe"]
 
-SAVE_CMD = (
-    "set bgColor white; "
-    'save "{out_path}" width 5000 height 5000 supersample 3 '
-    "transparentBackground true"
-)
+SAVE_CMD = 'set bgColor white; save "{out_path}" {size} supersample 3 transparentBackground true'
+SAVE_SIZE = "width 5000 height 5000"
 
 
 def render_structure(
@@ -39,6 +36,7 @@ def render_structure(
     headless: bool = True,
     interactive: bool = False,
     port: int = 10000,
+    pixel_size: float | None = None,
 ) -> Path | None:
     """Render structure in ChimeraX and save a screenshot.
 
@@ -56,6 +54,7 @@ def render_structure(
             and ignores the `out` parameter.
             Use `send_cmds` to send commands and save screenshots.
         port: Port to use for interactive mode. Default is 10000.
+        pixel_size: Screenshot pixel size in angstroms, instead of 5000x5000 pixels.
 
     Returns:
         Path to the requested screenshot location if `out` is set, otherwise None.
@@ -124,7 +123,8 @@ def render_structure(
         argv.append("--exit")
     if (out_path := (Path(out) if isinstance(out, str) else out)) is not None and not interactive:
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        full_cmds.append(SAVE_CMD.format(out_path=out_path))
+        size = SAVE_SIZE if pixel_size is None else f"pixelSize {pixel_size}"
+        full_cmds.append(SAVE_CMD.format(out_path=out_path, size=size))
     for c in full_cmds:
         argv.extend(["--cmd", c])
 
@@ -173,7 +173,7 @@ def send_cmds(
     full_cmds = list(cmds)
     if (out_path := (Path(out) if isinstance(out, str) else out)) is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        full_cmds.append(SAVE_CMD.format(out_path=out_path))
+        full_cmds.append(SAVE_CMD.format(out_path=out_path, size=SAVE_SIZE))
 
     for i in range(retry + 1):
         try:

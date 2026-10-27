@@ -1,47 +1,38 @@
 """Visualize SMR and mutation distribution in 3D structure."""
 
-import tempfile
 import warnings
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
-import matplotlib.image as mpimg
-import matplotlib.pyplot as plt
 import polars as pl
 import seaborn as sns
 from matplotlib.axes import Axes
 from matplotlib.colors import to_hex
-from matplotlib.offsetbox import AnchoredOffsetbox, DrawingArea, HPacker, TextArea, VPacker
-from matplotlib.patches import Rectangle
 
-from ...adapters import PDBLoader, fetch_interpro, render_chimerax
+from ...adapters import PDBLoader, fetch_interpro
 from ...adapters.interpro import Domain
 from ...adapters.pdb import PDB_CHAIN
 from ...core import Mutation, Reference
 from ...core.annotation import annotate
 from ..build import resolve_entries
 from ..loaders import StructureLoader
+from .cloud import cloud
 from .helpers import (
     COLOR_REST,
-    _build_rotate_cmd,
-    _crop_chimerax_padding,
+    MUT_TIERS,
     _domain_colors,
     _pack_domain_into_rows,
     _rank_muts_per_pos,
+    _render_structure,
+    _set_color_legend,
 )
-
-if TYPE_CHECKING:
-    from matplotlib.artist import Artist
-
 
 COLOR_CARTOON_SMR_NO_MUT = "#e2ccf2"  # Light violet
 COLOR_LIGAND = "red"
 MUT_PALETTE = ("Blues", "Purples")  # Out-of-SMR, In-SMR
-MUT_TIERS = 10  # Max mutation count tiers to show
 ENVELOPE_TRANSPARENCY = 90  # "envelope" mode protein domain color transparency
 
 
-Mode = Literal["cartoon", "envelope"]
+Mode = Literal["cartoon", "envelope", "cloud"]
 
 
 def prot3d(
@@ -59,15 +50,21 @@ def prot3d(
 ) -> Axes:
     """Visualize protein structure with SMR highlighting and mutations.
 
-    Two rendering modes, selected by `mode`:
+    SMR or ligands if `show_ligand` is True will be rotated to face the viewer.
+
+    Three rendering modes, selected by `mode`:
 
     - "envelope" (default): protein (specified by `chain`) as a translucent surface
       with SMR cartoon inside. Surface is colored by InterPro domain.
       SMR cartoon is colored by mutation tiers. Falls back to "cartoon" if no SMR.
     - "cartoon": whole protein (specified by `chain`) as a cartoon ribbon,
       colored by SMR and mutation.
+    - "cloud": protein (specified by `chain`) as one CA sphere per residue, colored by
+      InterPro domain. Mutated residues are drawn solid, with sphere radius representing
+      mutation tier. Non-mutated residues are drawn with transparency.
+      See `cloud`. This mode can be plotted directly with `cloud`.
 
-    Cartoon colors, the same in both modes:
+    Cartoon colors for "envelope" and "cartoon" modes:
 
         | Gray:                                        no mutation, outside SMR
         | Blue, light to dark:                         mutation tier low to high, outside SMR
@@ -83,9 +80,9 @@ def prot3d(
         gene: HUGO symbol or UniProt accession to plot.
             Must be in `reference`; missing accession and length are fetched
             from HGNC and UniProt.
-        mode: Rendering mode: "envelope" (default) or "cartoon".
-        color_domains: Whether and how to color the protein surface by domain.
-            Used only in "envelope" mode.
+        mode: Rendering mode: "envelope" (default), "cartoon", or "cloud".
+        color_domains: Whether and how to color the protein surface, or the
+            "cloud" points, by domain. Used only in "envelope" and "cloud" modes.
 
             | `True`: fetch the domains from InterPro.
             | `False`: leave the surface gray.
@@ -95,13 +92,14 @@ def prot3d(
             Overlapping domains are packed into rows greedily, and only the first row
             is colored; see `_pack_domain_into_rows`.
         domain_palette: Color palette for domain classification accepted by `seaborn.color_palette`.
-            Used only in "envelope" mode.
+            Used by "envelope" and "cloud" modes only.
         show_ligand: If True, show non-protein ligands and nucleic acids in red,
             and turn the view toward them and the SMR.
+            "cloud" mode does not draw ligands but will rotate the view toward them if `True`.
         chain: Chain that holds the gene's protein. Default is "A".
         other_chains: Color additional chains with ChimeraX colors: `{chain: color}`.
             Drawn as a flat-colored ribbon alongside `chain`.
-            None hides all other chains but `chain`.
+            None hides all other chains but `chain`. Ignored in "cloud" mode.
         loader: Loader for the structure in `reference.structs`, or for the accession
             when `structs` has none. None uses `PDBLoader(source="alphafold")`.
         ax: Existing Axes; if None, creates a 5x5 figure.
@@ -153,6 +151,24 @@ def prot3d(
         warnings.warn(f"No SMR for {gene!r}; drawing cartoon.", stacklevel=2)
         mode = "cartoon"
 
+    domains = []
+    if mode in ("envelope", "cloud") and color_domains:
+        domains = color_domains if isinstance(color_domains, list) else fetch_interpro(uniprot)
+        domains = _pack_domain_into_rows(domains, domain_stacking_n=1)
+        domains = domains[0][1] if domains else []
+
+    if mode == "cloud":
+        return cloud(
+            pdb_text,
+            chain,
+            domains=domains,
+            domain_palette=domain_palette,
+            mut_counts=dict(maf.drop_nulls("aa_pos").group_by("aa_pos").len().iter_rows()),
+            smr_pos=smr_pos,
+            rotate_ligand=show_ligand,
+            ax=ax,
+        )
+
     legend_groups: dict[str, tuple[str, str | None]] = {}
     in_palette = MUT_PALETTE[1] if (mut_ranks.keys() & smr_pos) else None
     out_palette = MUT_PALETTE[0] if (mut_ranks.keys() - smr_pos) else None
@@ -164,54 +180,37 @@ def prot3d(
             legend_groups["Outside SMR"] = (COLOR_REST, out_palette)
         case "cartoon", False:
             legend_groups["Mutations"] = (COLOR_REST, out_palette)
+        case _:
+            raise ValueError(f"Invalid mode {mode!r}; use 'envelope', 'cartoon' or 'cloud'.")
 
-    domains, domain_colors, domain_cmds = [], None, None
-    if mode == "envelope" and color_domains:
-        domains = color_domains if isinstance(color_domains, list) else fetch_interpro(uniprot)
-        domains = _pack_domain_into_rows(domains, domain_stacking_n=1)
-        domains = domains[0][1] if domains else []
+    domain_cmds = None
+    if domains:
         domain_colors = _domain_colors({acc for acc, *_ in domains}, domain_palette)
-        domain_cmds = (
-            [
-                f"color #1/{chain}:{start}-{end} "
-                f"{to_hex(sns.saturate(domain_colors[acc]))} target s"
-                for acc, _name, start, end in domains
-            ]
-            if domains
-            else None
-        )
+        domain_cmds = [
+            f"color #1/{chain}:{start}-{end} {to_hex(sns.saturate(domain_colors[acc]))} target s"
+            for acc, _name, start, end in domains
+        ]
 
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_pdb = Path(tmp_dir) / f"oncofold_{uniprot}.pdb"
-        tmp_pdb.write_text(pdb_text)
-        cmds = _build_render_cmds(
-            tmp_pdb,
-            mode,
-            chain=chain,
-            other_chains=other_chains,
-            show_ligand=show_ligand,
-            smr_regions=smr_regions if smr_regions else None,
-            smr_pos=smr_pos,
-            mut_ranks=mut_ranks,
-            domain_cmds=domain_cmds,
-            orient_cmd=_build_rotate_cmd(pdb_text, smr_pos, chain, show_ligand),
-        )
-        tmp_png = Path(tmp_dir) / f"oncofold_{gene}.png"
-        render_chimerax(cmds, out=tmp_png)
-        img = _crop_chimerax_padding(mpimg.imread(tmp_png))
+    cmds = _build_render_cmds(
+        mode,
+        chain=chain,
+        other_chains=other_chains,
+        show_ligand=show_ligand,
+        smr_regions=smr_regions if smr_regions else None,
+        smr_pos=smr_pos,
+        mut_ranks=mut_ranks,
+        domain_cmds=domain_cmds,
+    )
+    ax = _render_structure(
+        pdb_text, cmds, chain, smr_pos, show_ligand, ax=ax, n_models=2 if other_chains else 1
+    )
 
-    if ax is None:
-        _, ax = plt.subplots(figsize=(5, 5))
-    ax.imshow(img)
-    ax.set_axis_off()
-
-    _set_structure_legend(ax, legend_groups, loc="upper left", bbox_to_anchor=(1.0, 1.0))
+    _set_structure_legend(ax, legend_groups, loc="upper left", bbox_to_anchor=(1.01, 1.01))
 
     return ax
 
 
 def _build_render_cmds(
-    pdb_path: Path,
     mode: Mode,
     chain: str = "A",
     other_chains: dict[str, str] | None = None,
@@ -220,7 +219,6 @@ def _build_render_cmds(
     smr_pos: set[int] | None = None,
     mut_ranks: dict[int, int] | None = None,
     domain_cmds: list[str] | None = None,
-    orient_cmd: str | None = None,
 ) -> list[str]:
     """Build ChimeraX render command list for the given `mode` and `chain`.
 
@@ -228,21 +226,7 @@ def _build_render_cmds(
     """
     smr_spec = f"#1/{chain}:{_smr_ranges_to_str(smr_regions)}" if smr_regions else None
 
-    cmds = ["close session", f'open "{pdb_path}"']
-    # Plot other chains in model #2
-    if other_chains:
-        cmds.append(f'open "{pdb_path}"')
-    cmds.extend(
-        [
-            "set bgColor white",
-            "graphics silhouettes true width 1 depthJump 0.1",
-            "hide surfaces",
-            "hide atoms",
-            "hide cartoon",
-            "label missing 0",
-        ]
-    )
-
+    cmds = []
     # Set up cartoon style for model #1
     if mode == "envelope":  # Only SMR cartoon
         if smr_spec:
@@ -289,12 +273,6 @@ def _build_render_cmds(
             ]
         )
 
-    # Rotate protein to face viewer
-    if orient_cmd:
-        cmds.append(orient_cmd)
-    # Set window size, view, and zoom; never clip protein
-    cmds.extend(["windowsize 1000 1000", "view", "zoom 0.98", "view clip false"])
-
     return cmds
 
 
@@ -321,12 +299,8 @@ def _set_structure_legend(
     **kwargs: Any,  # Pass to AnchoredOffsetbox
 ) -> None:
     """Add the color legend for the residue `groups` by inside or outside SMR."""
-    SIZE = 7
-
-    rows: list[Artist] = []
+    legend_groups: dict[str, list[tuple[str, str]]] = {}
     for title, (no_mut_color, palette) in groups.items():
-        if title:
-            rows.append(TextArea(title, textprops={"fontsize": SIZE, "fontweight": "bold"}))
         entries = [(no_mut_color, "No mut")]
         if palette is not None:
             mut_colors = _mut_colors(palette)
@@ -337,19 +311,6 @@ def _set_structure_legend(
                     (mut_colors[MUT_TIERS - 1], "High mut"),
                 ]
             )
-        for color, label in entries:
-            marker = DrawingArea(SIZE, SIZE)
-            marker.add_artist(Rectangle((0, 0), SIZE, SIZE, facecolor=color, edgecolor="none"))
-            text = TextArea(label, textprops={"fontsize": SIZE})
-            rows.append(HPacker(children=[marker, text], sep=0.8 * SIZE, align="center"))
+        legend_groups[title] = entries
 
-    legend = AnchoredOffsetbox(
-        loc=loc,
-        child=VPacker(children=rows, sep=0.5 * SIZE, align="left"),
-        bbox_transform=ax.transAxes,
-        frameon=False,
-        pad=0.2,
-        borderpad=0,
-        **kwargs,
-    )
-    ax.add_artist(legend)
+    _set_color_legend(ax, legend_groups, loc=loc, **kwargs)

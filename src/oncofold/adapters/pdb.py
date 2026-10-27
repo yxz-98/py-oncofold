@@ -17,6 +17,7 @@ PROVIDERS = {
 
 # PDB column slices of ATOM/HETATM records
 PDB_RECORD = slice(0, 6)
+PDB_ATOM_NAME = slice(12, 16)
 PDB_RES_NAME = slice(17, 20)
 PDB_CHAIN = slice(21, 22)
 PDB_RES_NUM = slice(22, 26)

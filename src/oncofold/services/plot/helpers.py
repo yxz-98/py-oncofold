@@ -1,23 +1,36 @@
 """Helper functions for visualizations."""
 
 import colorsys
-from collections.abc import Iterable
-from typing import Literal
+import tempfile
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
 
+import matplotlib.image as mpimg
+import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 import seaborn as sns
+from matplotlib.axes import Axes
+from matplotlib.offsetbox import AnchoredOffsetbox, DrawingArea, HPacker, TextArea, VPacker
+from matplotlib.patches import Circle, Rectangle
 from scipy.spatial.transform import Rotation
 
+from ...adapters import render_chimerax
 from ...adapters.interpro import Domain
 from ...adapters.pdb import PDB_CHAIN, PDB_RECORD, PDB_RES_NAME, PDB_RES_NUM, PDB_X, PDB_Y, PDB_Z
 from ...core import Result
+
+if TYPE_CHECKING:
+    from matplotlib.artist import Artist
+
 
 type DomainRow = tuple[int, list[Domain]]  # row index, list of domains
 type SigColType = Literal["fdr_over_bg", "fdr_over_rest", "q_value"]
 
 
 COLOR_REST = "#b4b4b4"
+MUT_TIERS = 10  # Max mutation count tiers to show
 
 AMINO_ACIDS = frozenset(
     [
@@ -166,6 +179,56 @@ def _rank_muts_per_pos(maf: pl.DataFrame, mut_tiers: int) -> dict[int, int]:
     return tiers
 
 
+def _render_structure(
+    pdb_text: str,
+    cmds: list[str],
+    chain: str,
+    smr_pos: set[int],
+    show_ligand: bool,
+    ax: Axes | None = None,
+    n_models: int = 1,
+    pixel_size: float | None = None,
+) -> Axes:
+    """Render ChimeraX commands and draw into Axes.
+
+    Arguments are inherited from `prot3d` and `cloud`.
+    """
+    orient_cmd = _build_rotate_cmd(pdb_text, smr_pos, chain, show_ligand)
+    cmds = [*cmds, *([orient_cmd] if orient_cmd else [])]
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_pdb = Path(tmp_dir) / "oncofold.pdb"
+        tmp_pdb.write_text(pdb_text)
+        tmp_png = Path(tmp_dir) / "oncofold.png"
+        render_chimerax(
+            [
+                "close session",
+                *[f'open "{tmp_pdb}"'] * n_models,
+                "set bgColor white",
+                "graphics silhouettes true width 1 depthJump 0.1",
+                "hide surfaces",
+                "hide atoms",
+                "hide cartoon",
+                "label missing 0",
+                *cmds,
+                "windowsize 1000 1000",
+                "view",
+                "zoom 0.98",
+                "view clip false",
+            ],
+            out=tmp_png,
+            pixel_size=pixel_size,
+        )
+        img = _crop_chimerax_padding(mpimg.imread(tmp_png))
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=(5, 5))
+    ax.imshow(img)
+    ax.set_axis_off()
+
+    return ax
+
+
 def _build_rotate_cmd(
     pdb_text: str, smr_pos: set[int], chain: str, include_ligand: bool = False
 ) -> str | None:
@@ -265,3 +328,44 @@ def _crop_chimerax_padding(img: np.ndarray) -> np.ndarray:
     img = np.dstack([img[..., :3], drawn_alpha_mask])
 
     return img[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1]
+
+
+def _set_color_legend(
+    ax: Axes,
+    groups: Mapping[str, Sequence[tuple[str, str] | tuple[str, str, float]]],
+    loc: str = "upper right",  # Pass to AnchoredOffsetbox
+    **kwargs: Any,  # Pass to AnchoredOffsetbox
+) -> None:
+    """Add color legends based on `groups`.
+
+    `groups` are `(color, label)` squares or `(color, label, radius)` circles.
+    """
+    SIZE = 7
+    circle_r = max((e[2] for es in groups.values() for e in es if len(e) == 3), default=0)
+
+    rows: list[Artist] = []
+    for title, entries in groups.items():
+        if title:
+            rows.append(TextArea(title, textprops={"fontsize": SIZE, "fontweight": "bold"}))
+        for color, label, *radius in entries:
+            if radius:
+                marker = DrawingArea(2 * circle_r, 2 * circle_r)
+                marker.add_artist(
+                    Circle((circle_r, circle_r), radius[0], facecolor=color, edgecolor="none")
+                )
+            else:
+                marker = DrawingArea(SIZE, SIZE)
+                marker.add_artist(Rectangle((0, 0), SIZE, SIZE, facecolor=color, edgecolor="none"))
+            text = TextArea(label, textprops={"fontsize": SIZE})
+            rows.append(HPacker(children=[marker, text], sep=0.8 * SIZE, align="center"))
+
+    legend = AnchoredOffsetbox(
+        loc=loc,
+        child=VPacker(children=rows, sep=0.5 * SIZE, align="left"),
+        bbox_transform=ax.transAxes,
+        frameon=False,
+        pad=0.2,
+        borderpad=0,
+        **kwargs,
+    )
+    ax.add_artist(legend)
