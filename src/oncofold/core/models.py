@@ -178,7 +178,7 @@ class Mutation:
             v: Value(s) to subset by; accepts only Hugo symbol(s).
                 Or a `Reference` instance to subset for reference protein(s).
             label: Label to assign to the `Mutation` subset instance.
-                Default to inherit from parent `Mutation` instance.
+                Defaults to the parent `Mutation` label.
 
         Returns:
             A new `Mutation` subset instance for given value(s).

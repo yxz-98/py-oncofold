@@ -90,8 +90,11 @@ def resolve_entries(reference: Reference) -> Reference:
     Returns:
         A `Reference` with entries resolved.
     """
+    entries = reference.entries
+    if "length" not in entries.collect_schema().names():
+        entries = entries.with_columns(length=pl.lit(None, dtype=pl.Int64))
     entries = (
-        reference.entries.with_columns(
+        entries.with_columns(
             uniprot=(
                 pl.when(pl.col("uniprot").is_null())
                 .then(pl.col("gene").map_elements(fetch_uniprot_accession, return_dtype=pl.String))

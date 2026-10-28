@@ -13,9 +13,8 @@ from ...adapters.interpro import Domain
 from ...adapters.pdb import PDB_CHAIN
 from ...core import Mutation, Reference
 from ...core.annotation import annotate
-from ..build import resolve_entries
 from ..loaders import StructureLoader
-from .cloud import cloud
+from .cloud import _parse_residues, cloud
 from .helpers import (
     COLOR_REST,
     MUT_TIERS,
@@ -23,6 +22,7 @@ from .helpers import (
     _pack_domain_into_rows,
     _rank_muts_per_pos,
     _render_structure,
+    _resolve_gene_entries,
     _set_color_legend,
 )
 
@@ -50,7 +50,7 @@ def prot3d(
 ) -> Axes:
     """Visualize protein structure with SMR highlighting and mutations.
 
-    SMR or ligands if `show_ligand` is True will be rotated to face the viewer.
+    SMRs are turned to face the viewer, along with ligands when `show_ligand` is True.
 
     Three rendering modes, selected by `mode`:
 
@@ -77,7 +77,7 @@ def prot3d(
         mutation: `Mutation` object to plot.
         reference: `Reference` object for annotation, SMR data and structures.
             Structures not in `reference.structs` are fetched by `loader` (AlphaFold by default).
-        gene: HUGO symbol or UniProt accession to plot.
+        gene: Hugo symbol or UniProt accession to plot.
             Must be in `reference`; missing accession and length are fetched
             from HGNC and UniProt.
         mode: Rendering mode: "envelope" (default), "cartoon", or "cloud".
@@ -107,15 +107,7 @@ def prot3d(
     Returns:
         Axes: The Axes with the rendered structure drawn.
     """
-    gene_reference = resolve_entries(reference.subset(gene))
-    entries_df = (
-        gene_reference.entries.collect(engine="streaming")
-        .drop_nulls(["gene", "uniprot"])
-        .select("gene", "uniprot")
-    )
-    if entries_df.is_empty():
-        raise ValueError(f"{gene!r} not found in `reference.entries`.")
-    gene, uniprot = entries_df.row(0)
+    gene_reference, gene, uniprot, length = _resolve_gene_entries(reference, gene)
 
     pdb_text = (loader or PDBLoader(source="alphafold"))(reference.structs.get(uniprot) or uniprot)
 
@@ -130,6 +122,12 @@ def prot3d(
     if missing := sorted(set(other_chains) - pdb_chains):
         other_chains = {c: color for c, color in other_chains.items() if c in pdb_chains}
         warnings.warn(f"Skipping chains not in PDB: {missing}.", stacklevel=2)
+    if length is not None and _parse_residues(pdb_text, chain) != set(range(1, length + 1)):
+        warnings.warn(
+            f"Chain {chain!r} residues do not match 1-{length} of {gene!r}; "
+            "the legend may list residues that are not drawn.",
+            stacklevel=2,
+        )
 
     maf = annotate(mutation.subset(gene), gene_reference).collect(engine="streaming")
     smr_regions = (
@@ -240,7 +238,7 @@ def _build_render_cmds(
     # Color non-mutated SMR
     if mode == "cartoon" and smr_spec:
         cmds.append(f"color {smr_spec} {COLOR_CARTOON_SMR_NO_MUT} target c")
-    # Color mutated SMR
+    # Color mutated residues
     tier_groups: dict[tuple[bool, int], list[int]] = {}
     for pos, tier in sorted((mut_ranks or {}).items()):
         in_smr = pos in (smr_pos or set())
@@ -301,14 +299,14 @@ def _set_structure_legend(
     """Add the color legend for the residue `groups` by inside or outside SMR."""
     legend_groups: dict[str, list[tuple[str, str]]] = {}
     for title, (no_mut_color, palette) in groups.items():
-        entries = [(no_mut_color, "No mut")]
+        entries = [(no_mut_color, "No mutation")]
         if palette is not None:
             mut_colors = _mut_colors(palette)
             entries.extend(
                 [
-                    (mut_colors[0], "Low mut"),
-                    (mut_colors[(MUT_TIERS - 1) // 2], "Med mut"),
-                    (mut_colors[MUT_TIERS - 1], "High mut"),
+                    (mut_colors[0], "Low count"),
+                    (mut_colors[(MUT_TIERS - 1) // 2], "Medium count"),
+                    (mut_colors[MUT_TIERS - 1], "High count"),
                 ]
             )
         legend_groups[title] = entries

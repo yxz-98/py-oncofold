@@ -55,9 +55,9 @@ def load_maf(maf: str | Path | pl.LazyFrame | pl.DataFrame | pd.DataFrame) -> pl
 
             Required columns:
 
-            * `Hugo_Symbol`
-            * `Start_Position`
-            * `End_Position`
+            - `Hugo_Symbol`
+            - `Start_Position`
+            - `End_Position`
 
     Returns:
         A `pl.LazyFrame` of loaded MAF with columns renamed if needed.

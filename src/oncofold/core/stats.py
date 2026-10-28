@@ -33,7 +33,9 @@ def enrich_stats(
         props: `Reference.props` as a DataFrame.
 
     Returns:
-        `EnrichResult`: One protein per row with columns.
+        `EnrichResult`: One protein per row with columns `uniprot`, `gene`,
+        `fold_change`, `log2fc`, `p_over_bg`, `p_over_rest`, `fdr_over_bg`
+        and `fdr_over_rest`.
     """
     annotated = _drop_synonymous(annotated)
     props = props.with_columns(in_smr=pl.col("state") > 0)
@@ -140,7 +142,7 @@ def compare_stats(
     """Compare two cohorts at the protein level via a conditional Fisher test.
 
     For each gene, tests whether the fraction of gene-mutated patients whose
-    mutation land in any of the gene's SMR regions differs between cohorts:
+    mutations land in any of the gene's SMR regions differs between cohorts:
     `H0: P(mut in SMR | mut in gene, cohort A) = P(mut in SMR | mut in gene, cohort B)`
 
     Args:
@@ -248,7 +250,7 @@ def _enrich_binomial(gene_mut: pl.DataFrame, p_exp: float) -> float:
 
     Each gene mutation is one trial with success = "in SMR".
     Under H0, SMR count is binomial in `n_obs` with success probability
-    `p_exp`. Rejecting null means the observed SMR share exceeds `p_exp`.
+    `p_exp`. Rejecting H0 means the observed SMR share exceeds `p_exp`.
 
     Args:
         gene_mut: Annotated gene-level MAF (must contain `in_smr`).
@@ -268,7 +270,7 @@ def _enrich_binomial(gene_mut: pl.DataFrame, p_exp: float) -> float:
 def _compare_fisher(n_smr_a: int, n_gene_a: int, n_smr_b: int, n_gene_b: int) -> float:
     """Two-sided cross-cohort Fisher's exact test.
 
-    Tests whether the fraction of gene-mutated patients whose mutation fall
+    Tests whether the fraction of gene-mutated patients whose mutations fall
     in any of the gene's SMR regions differs between two cohorts.
 
     Args:
@@ -291,7 +293,7 @@ def _compare_fisher(n_smr_a: int, n_gene_a: int, n_smr_b: int, n_gene_b: int) ->
 def _fold_change(gene_mut: pl.DataFrame, gene_atlas_agg: pl.DataFrame) -> float:
     """Background-weighted observed-vs-expected fold change for the SMR.
 
-    The cohort's SMR hit rate divided by the bg-weighted SMR fraction.
+    The cohort's SMR hit rate divided by the background-weighted SMR fraction.
 
     Args:
         gene_mut: Gene-level annotated MAF (must contain `in_smr`).
@@ -299,7 +301,7 @@ def _fold_change(gene_mut: pl.DataFrame, gene_atlas_agg: pl.DataFrame) -> float:
 
     Returns:
         Fold change. `nan` if the gene has no mutation or no background
-        signal; `inf` if SMR bg is zero but mutation landed in SMRs.
+        signal; `inf` if SMR background is zero but mutations landed in SMRs.
     """
     n_obs = gene_mut.height
     if n_obs == 0:

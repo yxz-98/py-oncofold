@@ -1,12 +1,13 @@
 """OncoFold atlas adapter."""
 
+import re
 from collections.abc import Iterable
 from hashlib import file_digest
 from importlib.metadata import version
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlparse
-from urllib.request import urlretrieve
+from urllib.request import urlopen, urlretrieve
 
 import polars as pl
 from platformdirs import user_cache_dir
@@ -17,7 +18,6 @@ from ..core.schemas import COORDS_COLUMNS, ENTRIES_COLUMNS, PROPS_COLUMNS
 from ..services.loaders import ReferenceLoader, ReferenceTIn, ReferenceTOut
 
 DEFAULT_ATLAS_URL = "https://storage.googleapis.com/oncofold-download/oncofold-atlas-v1.0.tsv.gz"
-DEFAULT_ATLAS_CHECKSUM = "SHA256_CHECKSUM"
 
 CACHE_DIR = Path(
     user_cache_dir("oncofold", "yxz", version("py-oncofold"), ensure_exists=True)
@@ -34,7 +34,7 @@ def cache_atlas(
     Args:
         url: The URL from which to download the atlas file to cache.
             If None, OncoFold's AllMutations atlas will be cached.
-            The atlas file should be a gzipped or unzipped, tab-delimited file.
+            The atlas file should be a gzipped or uncompressed, tab-delimited file.
             Atlas will be replaced if a URL is provided.
         cache_dir: Where to cache the atlas. If None, atlas will be cached
             in the user's cache directory depending on the operating system. Generally,
@@ -57,18 +57,18 @@ def cache_atlas(
     else:
         cache_dir = Path(cache_dir).resolve() if isinstance(cache_dir, str) else cache_dir
 
-    oncofold_atlas = False
     if url is None:
         url = DEFAULT_ATLAS_URL
-        oncofold_atlas = True
     if url == DEFAULT_ATLAS_URL:
+        with urlopen(f"{url}.sha256") as response:
+            checksum = str(re.findall(r"[0-9a-f]{64}", response.read().decode())[0])
+
         atlas = cache_dir / Path(urlparse(url).path).name
         if atlas.exists():
-            if _checksum(atlas, DEFAULT_ATLAS_CHECKSUM, raise_error=False):
+            if _checksum(atlas, checksum, raise_error=False):
                 return atlas
             else:
                 atlas.unlink()
-                oncofold_atlas = True
     elif not is_url(url):
         raise ValueError("Invalid atlas URL. Please provide a valid URL to the atlas file.")
 
@@ -76,9 +76,7 @@ def cache_atlas(
         cache_dir.mkdir(parents=True, exist_ok=True)
     local_path, _ = urlretrieve(url, cache_dir / Path(urlparse(url).path).name)
 
-    if oncofold_atlas:
-        _checksum(Path(local_path), DEFAULT_ATLAS_CHECKSUM, raise_error=True)
-    elif checksum is not None:
+    if checksum is not None:
         _checksum(Path(local_path), checksum, raise_error=True)
 
     return Path(local_path)
@@ -96,14 +94,14 @@ def load_atlas(
             If a path, atlas will be loaded from the provided path.
             If None, the default OncoFold atlas will be loaded.
 
-            Atlas is either a gzipped or unzipped tab delimited file with the following columns:
+            Atlas is either a gzipped or uncompressed tab delimited file with the following columns:
 
             | uniprot: UniProt accession
             | gene: Hugo symbol
             | length: Amino acid length (optional)
             | aa_pos: Amino acid position number
             | aa_ref: Reference amino acid (optional)
-            | genome_pos: One genome position per row
+            | genome_pos: Comma-joined genome positions of the residue
             | background_rate: Background rate (optional)
             | state: Amino acid state for determining region of interest
     """
@@ -162,7 +160,7 @@ class AtlasLoader(ReferenceLoader):
             )
             .group_by(["uniprot", "aa_pos"])
             .agg(
-                genome_pos=pl.col("genome_pos").unique().sort(),
+                genome_pos=pl.col("genome_pos").first().str.split(",").cast(pl.List(pl.Int64)),
                 aa_ref=pl.col("aa_ref").first(),
             )
         )

@@ -29,7 +29,7 @@ def fetch_pdb(pdb: str) -> str:
     """Fetch a PDB file from a URL.
 
     Args:
-        pdb: URL to PDB file. The url must be a valid PDB file URL.
+        pdb: URL to PDB file. The URL must be a valid PDB file URL.
 
     Returns:
         PDB file content.
@@ -71,7 +71,7 @@ def check_pdb(pdb_text: str, pdb_path: Path | str) -> None:
     """
     atoms = [line for line in pdb_text.splitlines() if line.startswith("ATOM")]
     if not atoms or any(len(line) < PDB_BFACTOR.stop for line in atoms):
-        raise ValueError(f"{pdb_path} has no ATOM records or shorter than 66 characters.")
+        raise ValueError(f"Missing or shorter than 66 characters ATOM records in {pdb_path}.")
     try:
         for line in atoms:
             _ = int(line[PDB_RES_NUM]), float(line[PDB_X]), float(line[PDB_Y]), float(line[PDB_Z])
@@ -106,7 +106,8 @@ class PDBLoader(StructureLoader):
             case "uniprot":
                 if self.source is None:
                     warn(
-                        f"No source provided for UniProt accession: {data}. Fallback to AlphaFold.",
+                        f"No source provided for UniProt accession: {data}. "
+                        "Falling back to AlphaFold.",
                         stacklevel=2,
                     )
                     source = "alphafold"

@@ -21,7 +21,7 @@ CLOUD_NO_MUT_RADIUS = 1.0
 CLOUD_MUT_RADIUS = (1.2, 2.8)  # Mutated CA sphere radius range scaled by `MUT_TIERS`
 
 CLOUD_NO_MUT_TRANSPARENCY = 30
-PIXEL_SIZE = 0.02  # Pixel per angstrom
+PIXEL_SIZE = 0.02  # Angstroms per pixel
 
 
 def cloud(
@@ -94,10 +94,10 @@ def cloud(
         legend_groups["Mutations"] = [
             (COLOR_REST, label, radius * pt_per_angstrom)
             for label, radius in [
-                ("No mut", CLOUD_NO_MUT_RADIUS),
-                ("Low mut", _compute_mut_radius(1)),
-                ("Med mut", _compute_mut_radius((MUT_TIERS + 1) // 2)),
-                ("High mut", _compute_mut_radius(MUT_TIERS)),
+                ("No mutation", CLOUD_NO_MUT_RADIUS),
+                ("Low count", _compute_mut_radius(1)),
+                ("Medium count", _compute_mut_radius((MUT_TIERS + 1) // 2)),
+                ("High count", _compute_mut_radius(MUT_TIERS)),
             ]
         ]
     if legend and legend_groups:

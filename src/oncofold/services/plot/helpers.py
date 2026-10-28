@@ -19,7 +19,8 @@ from scipy.spatial.transform import Rotation
 from ...adapters import render_chimerax
 from ...adapters.interpro import Domain
 from ...adapters.pdb import PDB_CHAIN, PDB_RECORD, PDB_RES_NAME, PDB_RES_NUM, PDB_X, PDB_Y, PDB_Z
-from ...core import Result
+from ...core import Reference, Result
+from ..build import resolve_entries
 
 if TYPE_CHECKING:
     from matplotlib.artist import Artist
@@ -79,9 +80,26 @@ def _default_sig_col(result: Result) -> SigColType:
     return col
 
 
+def _resolve_gene_entries(
+    reference: Reference, gene: str
+) -> tuple[Reference, str, str, int | None]:
+    """Resolve the `Reference.entries` of a gene and collect."""
+    gene_reference = resolve_entries(reference.subset(gene))
+    entries_df = gene_reference.entries.collect(engine="streaming").drop_nulls(["gene", "uniprot"])
+    if entries_df.is_empty():
+        raise ValueError(f"{gene!r} not found in `reference.entries`.")
+    gene, uniprot, length = entries_df.select("gene", "uniprot", "length").row(0)
+
+    return gene_reference, gene, uniprot, length
+
+
 def _sig_col_name(col: SigColType) -> str:
     """Convert to readable name for a significance column."""
-    return col.replace("_", " ").title().replace("Fdr", "FDR").replace("Q Value", "q-value")
+    return {
+        "fdr_over_bg": "FDR vs background",
+        "fdr_over_rest": "FDR vs rest of protein",
+        "q_value": "q-value",
+    }[col]
 
 
 def _neg_log10_label(col: SigColType) -> str:
@@ -105,7 +123,7 @@ def _pack_domain_into_rows(
         current_row: list[Domain] = []
 
         for accession, name, start, end in sorted_domains:
-            if not current_row or start >= current_row[-1][3]:
+            if not current_row or start > current_row[-1][3]:
                 current_row.append((accession, name, start, end))
             else:
                 left_domains.append((accession, name, start, end))

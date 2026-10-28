@@ -17,7 +17,7 @@ def volcano(
     result: Result,
     y: SigColType | None = None,
     y_threshold: float = 0.05,
-    x: Literal["log2fc", "fold_change"] = "log2fc",
+    x: Literal["log2fc"] = "log2fc",
     x_threshold: float = 1.0,
     n: int = 10,
     label_by: Literal["gene", "uniprot"] = "gene",
@@ -30,17 +30,17 @@ def volcano(
         result: `enrich` or `compare` result. Required columns:
 
             | Label: default `gene`; override with `label_by`
-            | Log2 fold change: default `log2fc`; override with `x`
+            | Log2 fold change: `log2fc`
             | Significance: default auto-detect from `fdr_over_bg`, `fdr_over_rest`, or `q_value`;
                 override with `y`
 
         y: Significance column name.
         y_threshold: Significance threshold and horizontal reference line.
-        x: Log2 fold change column name (default `log2fc`).
+        x: Log2 fold change column name.
         x_threshold: `|log2fc|` threshold and vertical reference lines.
         n: Number of top-ranked genes to label with names.
-        highlights: Labels to highlight in the plot. This must be values in `label_by`.
         label_by: Column to use for labels.
+        highlights: Labels to highlight in the plot. This must be values in `label_by`.
         ax: Existing Axes; if None, creates a 7x6 figure.
 
     Returns:
@@ -134,9 +134,8 @@ def volcano(
         arrowprops=dict(arrowstyle="-", color="#aaaaaa", lw=0.5),
     )
 
-    x_label = x.replace("_", " ").title()
     y_label = _neg_log10_label(y)
-    ax.set_xlabel(x_label, fontsize=11)
+    ax.set_xlabel(r"$\log_2$ fold change", fontsize=11)
     ax.set_ylabel(y_label, fontsize=11)
 
     ax.spines[["top", "right"]].set_visible(False)

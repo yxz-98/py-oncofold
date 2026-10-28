@@ -57,7 +57,7 @@ class StructureLoader(Loader[StructureTIn, str]):
 
     Loaders of other formats are expected to convert and return PDB-format text.
 
-    Uniprot accession is checked against UniProt accession help page regex:
+    UniProt accession is checked against UniProt accession help page regex:
     https://www.uniprot.org/help/accession_numbers.
     """
 

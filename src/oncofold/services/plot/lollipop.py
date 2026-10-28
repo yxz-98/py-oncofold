@@ -15,8 +15,7 @@ from mpl_toolkits.axes_grid1.axes_size import Fixed
 from ...adapters import fetch_interpro
 from ...core import Mutation, Reference
 from ...core.annotation import annotate
-from ..build import resolve_entries
-from .helpers import DomainRow, _domain_colors, _pack_domain_into_rows
+from .helpers import DomainRow, _domain_colors, _pack_domain_into_rows, _resolve_gene_entries
 
 # Constants
 COLOR_SMR = "#ffcc66"
@@ -62,11 +61,7 @@ def lollipop(
     if var_col is not None and var_col not in mutation.frame.collect_schema().names():
         raise ValueError(f"Column {var_col!r} not found in `mutation.frame`.")
 
-    reference = resolve_entries(reference.subset(gene))
-    entries_df = reference.entries.collect(engine="streaming").drop_nulls(["gene", "uniprot"])
-    if entries_df.is_empty():
-        raise ValueError(f"{gene!r} not found in `reference.entries`.")
-    gene, uniprot, length = entries_df.select("gene", "uniprot", "length").row(0)
+    reference, gene, uniprot, length = _resolve_gene_entries(reference, gene)
 
     mutation_df = annotate(mutation.subset(gene), reference).collect(engine="streaming")
     if mutation_df.is_empty():
@@ -106,7 +101,7 @@ def lollipop(
         show_domain_ids=show_domain_ids,
         domain_palette=domain_palette,
         var_palette=var_palette,
-        title=f"{gene}({uniprot}) - {length}",
+        title=f"{gene} ({uniprot}), {length} aa",
         legend=legend,
         panel_ax=ax,
     )
@@ -180,7 +175,7 @@ def _draw_panel(
                     color="black",
                 )
                 box_px = abs(
-                    domain_ax.transData.transform((end, 0))[0]
+                    domain_ax.transData.transform((end + 1, 0))[0]
                     - domain_ax.transData.transform((start, 0))[0]
                 )
                 if txt.get_window_extent(renderer).width > box_px:
@@ -242,7 +237,7 @@ def _draw_panel(
                 sub = counts.filter(pl.col(var_col) == var_type)
                 var_color = var_colors[i]
 
-            x = sub["aa_pos"].to_numpy()
+            x = sub["aa_pos"].to_numpy() + 0.5  # center of residue
             y = sub["n"].to_numpy()
             panel_ax.vlines(x, 0, y, colors=var_color, linewidth=1.0, alpha=0.9)
             panel_ax.scatter(x, y, color=var_color, s=18, zorder=3, label=var_type)
@@ -250,11 +245,15 @@ def _draw_panel(
         ylim = max(1, int(cast(int, counts["n"].max())))
 
     # Styling
+    panel_ax.set_xlim(1, protein_len + 1)
     if ylim >= 20:
         panel_ax.set_yscale("function", functions=(np.sqrt, np.square))
-    panel_ax.set_xlim(1, protein_len + 1)
-    panel_ax.set_ylim(0, ylim * 1.2 + 0.5)
-    panel_ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+        ticks = sorted({int(float(f"{t:.1g}")) for t in np.linspace(0, np.sqrt(ylim), 5) ** 2})
+        panel_ax.set_yticks(ticks)
+        panel_ax.set_ylim(0, max(ylim * 1.2 + 0.5, ticks[-1]))
+    else:
+        panel_ax.set_ylim(0, ylim * 1.2 + 0.5)
+        panel_ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
     panel_ax.set_title(title)
     panel_ax.spines[["top", "right"]].set_visible(False)
