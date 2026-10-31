@@ -351,7 +351,6 @@ def _crop_chimerax_padding(img: np.ndarray) -> np.ndarray:
 def _set_color_legend(
     ax: Axes,
     groups: Mapping[str, Sequence[tuple[str, str] | tuple[str, str, float]]],
-    loc: str = "upper right",  # Pass to AnchoredOffsetbox
     **kwargs: Any,  # Pass to AnchoredOffsetbox
 ) -> None:
     """Add color legends based on `groups`.
@@ -377,13 +376,16 @@ def _set_color_legend(
             text = TextArea(label, textprops={"fontsize": SIZE})
             rows.append(HPacker(children=[marker, text], sep=0.8 * SIZE, align="center"))
 
+    box_kws: dict[str, Any] = {
+        "loc": "upper left",
+        "bbox_to_anchor": (1.01, 1.01),
+        "bbox_transform": ax.transAxes,
+        "frameon": False,
+        "pad": 0.2,
+        "borderpad": 0,
+    }
+    box_kws.update(kwargs)
     legend = AnchoredOffsetbox(
-        loc=loc,
-        child=VPacker(children=rows, sep=0.5 * SIZE, align="left"),
-        bbox_transform=ax.transAxes,
-        frameon=False,
-        pad=0.2,
-        borderpad=0,
-        **kwargs,
+        child=VPacker(children=rows, sep=0.5 * SIZE, align="left"), **box_kws
     )
     ax.add_artist(legend)

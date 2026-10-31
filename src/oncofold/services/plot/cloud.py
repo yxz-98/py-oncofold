@@ -1,6 +1,7 @@
 """Visualize protein structure as a 3D cloud of residues."""
 
 from collections.abc import Iterable
+from typing import Any
 
 import polars as pl
 from matplotlib.axes import Axes
@@ -32,7 +33,8 @@ def cloud(
     mut_counts: dict[int, int] | None = None,
     smr_pos: set[int] | None = None,
     rotate_ligand: bool = True,
-    legend: bool = True,
+    show_legend: bool = True,
+    legend_kws: dict[str, Any] | None = None,
     ax: Axes | None = None,
 ) -> Axes:
     """Visualize protein structure as one CA sphere per residue, colored by domain.
@@ -50,7 +52,8 @@ def cloud(
         mut_counts: Residue position as keys, mutation count as values.
         smr_pos: Residue positions of the SMR to turn toward the viewer.
         rotate_ligand: If True, include ligand centroids in the sum vector for rotation.
-        legend: If True, add a legend of the domains and the mutation sphere sizes.
+        show_legend: If True, add a legend of the domains and the mutation sphere sizes.
+        legend_kws: Keyword arguments passed to `matplotlib.offsetbox.AnchoredOffsetbox`.
         ax: Existing Axes; if None, creates a 5x5 figure.
 
     Returns:
@@ -100,8 +103,8 @@ def cloud(
                 ("High count", _compute_mut_radius(MUT_TIERS)),
             ]
         ]
-    if legend and legend_groups:
-        _set_color_legend(ax, legend_groups, loc="upper left", bbox_to_anchor=(1.01, 1.01))
+    if show_legend and legend_groups:
+        _set_color_legend(ax, legend_groups, **(legend_kws or {}))
 
     return ax
 

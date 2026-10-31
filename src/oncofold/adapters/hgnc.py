@@ -3,9 +3,13 @@
 import json
 from urllib.request import Request, urlopen
 
+from .helpers import retry, skip_on_error
+
 HGNC_API = "https://rest.genenames.org/fetch/symbol"
 
 
+@skip_on_error
+@retry()
 def fetch_uniprot_accession(gene: str) -> str | None:
     """Fetch UniProt accession of a given gene.
 
@@ -15,7 +19,7 @@ def fetch_uniprot_accession(gene: str) -> str | None:
         gene: Gene symbol.
 
     Returns:
-        UniProt accession, or None if HGNC has no entry for the gene.
+        UniProt accession; `None` if HGNC has no entry or request fails.
     """
     url = f"{HGNC_API}/{gene}"
     request = Request(url, headers={"Accept": "application/json"})

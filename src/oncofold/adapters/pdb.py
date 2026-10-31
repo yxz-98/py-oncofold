@@ -10,6 +10,7 @@ from validators import url as is_url
 
 from ..services.loaders import StructureLoader, StructureTIn
 from .alphafold import load_alphafold
+from .helpers import retry
 
 PROVIDERS = {
     "alphafold": load_alphafold,
@@ -25,6 +26,7 @@ PDB_X, PDB_Y, PDB_Z = slice(30, 38), slice(38, 46), slice(46, 54)
 PDB_BFACTOR = slice(60, 66)
 
 
+@retry()
 def fetch_pdb(pdb: str) -> str:
     """Fetch a PDB file from a URL.
 

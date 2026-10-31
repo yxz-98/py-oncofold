@@ -4,9 +4,13 @@ import json
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
+from .helpers import retry, skip_on_error
+
 UNIPROT_API = "https://rest.uniprot.org/uniprotkb"
 
 
+@skip_on_error
+@retry()
 def fetch_protein_length(uniprot: str) -> int | None:
     """Fetch canonical sequence length of `uniprot`.
 
@@ -14,7 +18,7 @@ def fetch_protein_length(uniprot: str) -> int | None:
         uniprot: UniProt ID.
 
     Returns:
-        Protein sequence length, or None if UniProt has no such entry.
+        Protein sequence length; `None` if UniProt has no such entry or request fails.
     """
     try:
         with urlopen(f"{UNIPROT_API}/{uniprot}.json?fields=length", timeout=30) as response:
@@ -25,6 +29,8 @@ def fetch_protein_length(uniprot: str) -> int | None:
         raise
 
 
+@skip_on_error
+@retry()
 def fetch_gene_name(uniprot: str) -> str | None:
     """Fetch gene name of a given UniProt ID.
 
@@ -34,7 +40,7 @@ def fetch_gene_name(uniprot: str) -> str | None:
         uniprot: UniProt ID.
 
     Returns:
-        Gene name, or None if UniProt has no such entry or lists no gene name.
+        Gene name; `None` if UniProt has no entry or request fails.
     """
     try:
         with urlopen(f"{UNIPROT_API}/{uniprot}.json?fields=gene_names", timeout=30) as response:

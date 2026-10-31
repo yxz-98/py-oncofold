@@ -30,9 +30,10 @@ def lollipop(
     show_domain_ids: bool = False,
     domain_stacking_n: int = 1,
     domain_palette: str = "hls",
+    simplify_domains: bool = True,
     var_col: str | None = None,
     var_palette: str = "tab20",
-    legend: bool = True,
+    show_legend: bool = True,
     ax: Axes | None = None,
 ) -> Axes:
     """Lollipop plot with SMRs and domains for one gene in a given cohort.
@@ -50,9 +51,11 @@ def lollipop(
         show_domain_ids: Whether to show domain IDs. False shows only the domain name.
         domain_stacking_n: Maximum number of domain rows.
         domain_palette: Color palette for domains accepted by `seaborn.color_palette`.
+        simplify_domains: If True, label domains with their InterPro short name;
+            otherwise, with the full name.
         var_col: Column in `mutation.frame` to color mutations by. `None` for no coloring.
         var_palette: Color palette for `var_col` values accepted by `seaborn.color_palette`.
-        legend: Whether to show a legend for `var_col`.
+        show_legend: Whether to show a legend for `var_col`.
         ax: Existing Axes; if None, creates a 10x3.2 figure.
 
     Returns:
@@ -80,7 +83,11 @@ def lollipop(
     if length is None:
         length = cast(int, mutation_df["aa_pos"].max())
 
-    domains = fetch_interpro(uniprot) if show_domains and domain_stacking_n >= 1 else []
+    domains = (
+        fetch_interpro(uniprot, simplify_domains) or []
+        if show_domains and domain_stacking_n >= 1
+        else []
+    )
     highlights = (
         None
         if reference.props is None
@@ -102,7 +109,7 @@ def lollipop(
         domain_palette=domain_palette,
         var_palette=var_palette,
         title=f"{gene} ({uniprot}), {length} aa",
-        legend=legend,
+        legend=show_legend,
         panel_ax=ax,
     )
 

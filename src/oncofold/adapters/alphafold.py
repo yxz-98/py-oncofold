@@ -4,9 +4,12 @@ import json
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
+from .helpers import retry
+
 ALPHAFOLD_API = "https://alphafold.ebi.ac.uk/api/prediction"
 
 
+@retry()
 def load_alphafold(uniprot: str) -> str:
     """Load the canonical AlphaFold PDB of one protein.
 

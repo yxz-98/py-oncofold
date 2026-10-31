@@ -42,9 +42,13 @@ def prot3d(
     mode: Mode = "envelope",
     color_domains: bool | list[Domain] = True,
     domain_palette: str = "hls",
+    simplify_domains: bool = True,
     show_ligand: bool = True,
     chain: str = "A",
     other_chains: dict[str, str] | None = None,
+    extra_cmds: list[str] | None = None,
+    show_legend: bool = True,
+    legend_kws: dict[str, Any] | None = None,
     loader: StructureLoader | None = None,
     ax: Axes | None = None,
 ) -> Axes:
@@ -93,6 +97,8 @@ def prot3d(
             is colored; see `_pack_domain_into_rows`.
         domain_palette: Color palette for domain classification accepted by `seaborn.color_palette`.
             Used by "envelope" and "cloud" modes only.
+        simplify_domains: If True, label domains with their InterPro short name;
+            otherwise, with the full name.
         show_ligand: If True, show non-protein ligands and nucleic acids in red,
             and turn the view toward them and the SMR.
             "cloud" mode does not draw ligands but will rotate the view toward them if `True`.
@@ -100,6 +106,10 @@ def prot3d(
         other_chains: Color additional chains with ChimeraX colors: `{chain: color}`.
             Drawn as a flat-colored ribbon alongside `chain`.
             None hides all other chains but `chain`. Ignored in "cloud" mode.
+        extra_cmds: ChimeraX commands run after the plot's own, before the view is set.
+            `chain` is in model `#1`; all `other_chains` in model `#2`. Ignored in "cloud" mode.
+        show_legend: If True, add a color legend.
+        legend_kws: Keyword arguments passed to `matplotlib.offsetbox.AnchoredOffsetbox`.
         loader: Loader for the structure in `reference.structs`, or for the accession
             when `structs` has none. None uses `PDBLoader(source="alphafold")`.
         ax: Existing Axes; if None, creates a 5x5 figure.
@@ -151,7 +161,11 @@ def prot3d(
 
     domains = []
     if mode in ("envelope", "cloud") and color_domains:
-        domains = color_domains if isinstance(color_domains, list) else fetch_interpro(uniprot)
+        domains = (
+            color_domains
+            if isinstance(color_domains, list)
+            else fetch_interpro(uniprot, simplify_domains) or []
+        )
         domains = _pack_domain_into_rows(domains, domain_stacking_n=1)
         domains = domains[0][1] if domains else []
 
@@ -164,6 +178,8 @@ def prot3d(
             mut_counts=dict(maf.drop_nulls("aa_pos").group_by("aa_pos").len().iter_rows()),
             smr_pos=smr_pos,
             rotate_ligand=show_ligand,
+            show_legend=show_legend,
+            legend_kws=legend_kws,
             ax=ax,
         )
 
@@ -199,11 +215,13 @@ def prot3d(
         mut_ranks=mut_ranks,
         domain_cmds=domain_cmds,
     )
+    cmds.extend(extra_cmds or [])
     ax = _render_structure(
         pdb_text, cmds, chain, smr_pos, show_ligand, ax=ax, n_models=2 if other_chains else 1
     )
 
-    _set_structure_legend(ax, legend_groups, loc="upper left", bbox_to_anchor=(1.01, 1.01))
+    if show_legend:
+        _set_structure_legend(ax, legend_groups, **(legend_kws or {}))
 
     return ax
 
@@ -293,8 +311,7 @@ def _mut_colors(palette: str) -> list[str]:
 def _set_structure_legend(
     ax: Axes,
     groups: dict[str, tuple[str, str | None]],  # legend group title, (no_mut_color, mut_palette)
-    loc: str = "upper right",  # Pass to AnchoredOffsetbox
-    **kwargs: Any,  # Pass to AnchoredOffsetbox
+    **kwargs: Any,  # Pass to `_set_color_legend`
 ) -> None:
     """Add the color legend for the residue `groups` by inside or outside SMR."""
     legend_groups: dict[str, list[tuple[str, str]]] = {}
@@ -311,4 +328,4 @@ def _set_structure_legend(
             )
         legend_groups[title] = entries
 
-    _set_color_legend(ax, legend_groups, loc=loc, **kwargs)
+    _set_color_legend(ax, legend_groups, **kwargs)
