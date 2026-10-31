@@ -9,7 +9,7 @@ import seaborn as sns
 from matplotlib.axes import Axes
 from matplotlib.colors import Normalize
 
-from ...core import Result
+from ..core import Result
 from .helpers import SigColType, _default_sig_col, _neg_log10_label, _sig_col_name
 
 

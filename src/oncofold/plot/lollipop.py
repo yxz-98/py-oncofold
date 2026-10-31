@@ -12,9 +12,9 @@ from matplotlib.ticker import MaxNLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from mpl_toolkits.axes_grid1.axes_size import Fixed
 
-from ...adapters import fetch_interpro
-from ...core import Mutation, Reference
-from ...core.annotation import annotate
+from ..adapters import fetch_interpro
+from ..core import Mutation, Reference
+from ..core.annotation import annotate
 from .helpers import DomainRow, _domain_colors, _pack_domain_into_rows, _resolve_gene_entries
 
 # Constants

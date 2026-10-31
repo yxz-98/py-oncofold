@@ -9,7 +9,7 @@ import polars as pl
 from adjustText import adjust_text
 from matplotlib.axes import Axes
 
-from ...core import Result
+from ..core import Result
 from .helpers import SigColType, _default_sig_col, _neg_log10_label
 
 

@@ -6,8 +6,8 @@ from typing import Any
 import polars as pl
 from matplotlib.axes import Axes
 
-from ...adapters.interpro import Domain
-from ...adapters.pdb import PDB_ATOM_NAME, PDB_CHAIN, PDB_RES_NAME, PDB_RES_NUM
+from ..adapters.interpro import Domain
+from ..adapters.pdb import PDB_ATOM_NAME, PDB_CHAIN, PDB_RES_NAME, PDB_RES_NUM
 from .helpers import (
     AMINO_ACIDS,
     COLOR_REST,

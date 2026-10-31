@@ -16,11 +16,11 @@ from matplotlib.offsetbox import AnchoredOffsetbox, DrawingArea, HPacker, TextAr
 from matplotlib.patches import Circle, Rectangle
 from scipy.spatial.transform import Rotation
 
-from ...adapters import render_chimerax
-from ...adapters.interpro import Domain
-from ...adapters.pdb import PDB_CHAIN, PDB_RECORD, PDB_RES_NAME, PDB_RES_NUM, PDB_X, PDB_Y, PDB_Z
-from ...core import Reference, Result
-from ..build import resolve_entries
+from ..adapters import render_chimerax
+from ..adapters.interpro import Domain
+from ..adapters.pdb import PDB_CHAIN, PDB_RECORD, PDB_RES_NAME, PDB_RES_NUM, PDB_X, PDB_Y, PDB_Z
+from ..core import Reference, Result
+from ..services.build import resolve_entries
 
 if TYPE_CHECKING:
     from matplotlib.artist import Artist

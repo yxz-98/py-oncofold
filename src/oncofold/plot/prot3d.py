@@ -8,12 +8,12 @@ import seaborn as sns
 from matplotlib.axes import Axes
 from matplotlib.colors import to_hex
 
-from ...adapters import PDBLoader, fetch_interpro
-from ...adapters.interpro import Domain
-from ...adapters.pdb import PDB_CHAIN
-from ...core import Mutation, Reference
-from ...core.annotation import annotate
-from ..loaders import StructureLoader
+from ..adapters import PDBLoader, fetch_interpro
+from ..adapters.interpro import Domain
+from ..adapters.pdb import PDB_CHAIN
+from ..core import Mutation, Reference
+from ..core.annotation import annotate
+from ..services.loaders import StructureLoader
 from .cloud import _parse_residues, cloud
 from .helpers import (
     COLOR_REST,
