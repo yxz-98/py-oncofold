@@ -54,7 +54,12 @@ def barplot(
         if n is not None
         else result.frame.filter(pl.col(sig_by) < threshold)
     )[label_by].to_list()
-    df = result.frame.filter(pl.col(label_by).is_in(select)).sort(sig_by).reverse()
+    df = (
+        result.frame.filter(pl.col(label_by).is_in(select))
+        .drop_nulls(sig_by)
+        .sort(sig_by)
+        .reverse()
+    )
 
     if df.is_empty():
         raise ValueError("No data to plot.")

@@ -1,0 +1,177 @@
+"""OncoFold command line: shortcuts to the stats and plots with default arguments."""
+
+from pathlib import Path
+
+import cyclopts
+import matplotlib.pyplot as plt
+
+from . import plot
+from .adapters import AtlasLoader, MAFLoader
+from .plot.prot3d import Mode
+from .services import stats
+from .services.build import build_mutation, build_reference
+
+app = cyclopts.App(name="oncofold")
+
+
+@app.command
+def enrich(
+    maf: Path,
+    *,
+    atlas: Path | None = None,
+    genes: list[str] | None = None,
+    out: Path = Path("enrich.csv"),
+) -> None:
+    """Test whether a cohort's mutations are enriched in each protein's SMR.
+
+    Args:
+        maf: MAF file of the cohort.
+        atlas: Atlas file. None loads the default atlas.
+        genes: Hugo symbols to keep.
+        out: CSV file to write.
+    """
+    stats.enrich(
+        build_mutation(MAFLoader(), maf, genes=genes),
+        build_reference(AtlasLoader(), atlas),
+    ).save(out)
+
+
+@app.command
+def compare(
+    maf_a: Path,
+    maf_b: Path,
+    *,
+    label_a: str | None = None,
+    label_b: str | None = None,
+    atlas: Path | None = None,
+    genes: list[str] | None = None,
+    sample_col: str = "Tumor_Sample_Barcode",
+    out: Path = Path("compare.csv"),
+) -> None:
+    """Compare two cohorts' SMR mutation rates per protein.
+
+    Args:
+        maf_a: MAF file of cohort A.
+        maf_b: MAF file of cohort B.
+        label_a: Name of cohort A. `None` uses the file name.
+        label_b: Name of cohort B. `None` uses the file name.
+        atlas: Atlas file. None loads the default atlas.
+        genes: Hugo symbols to keep.
+        sample_col: Column holding the sample identifiers.
+        out: CSV file to write.
+    """
+    stats.compare(
+        build_mutation(MAFLoader(), maf_a, genes=genes, sample_col=sample_col, label=label_a),
+        build_mutation(MAFLoader(), maf_b, genes=genes, sample_col=sample_col, label=label_b),
+        build_reference(AtlasLoader(), atlas),
+    ).save(out)
+
+
+@app.command
+def volcano(
+    maf: Path,
+    *,
+    atlas: Path | None = None,
+    genes: list[str] | None = None,
+    out: Path = Path("volcano.png"),
+) -> None:
+    """Volcano plot of `enrich` on one cohort.
+
+    Args:
+        maf: MAF file of the cohort.
+        atlas: Atlas file. None loads the default atlas.
+        genes: Hugo symbols to keep.
+        out: PNG file to write.
+    """
+    plot.volcano(
+        stats.enrich(
+            build_mutation(MAFLoader(), maf, genes=genes),
+            build_reference(AtlasLoader(), atlas),
+        )
+    )
+    _save_figure(out)
+
+
+@app.command
+def barplot(
+    maf: Path,
+    *,
+    atlas: Path | None = None,
+    genes: list[str] | None = None,
+    out: Path = Path("barplot.png"),
+) -> None:
+    """Bar plot of significant genes from `enrich` on one cohort.
+
+    Args:
+        maf: MAF file of the cohort.
+        atlas: Atlas file. None loads the default atlas.
+        genes: Hugo symbols to keep.
+        out: PNG file to write.
+    """
+    plot.barplot(
+        stats.enrich(
+            build_mutation(MAFLoader(), maf, genes=genes),
+            build_reference(AtlasLoader(), atlas),
+        )
+    )
+    _save_figure(out)
+
+
+@app.command
+def lollipop(
+    maf: Path,
+    gene: str,
+    *,
+    atlas: Path | None = None,
+    out: Path = Path("lollipop.png"),
+) -> None:
+    """Lollipop plot with SMRs and domains for one gene.
+
+    Args:
+        maf: MAF file of the cohort.
+        gene: Hugo symbol or UniProt accession to plot.
+        atlas: Atlas file. None loads the default atlas.
+        out: PNG file to write.
+    """
+    plot.lollipop(
+        build_mutation(MAFLoader(), maf),
+        build_reference(AtlasLoader(), atlas),
+        gene,
+    )
+    _save_figure(out)
+
+
+@app.command
+def prot3d(
+    maf: Path,
+    gene: str,
+    *,
+    mode: Mode = "envelope",
+    chain: str = "A",
+    atlas: Path | None = None,
+    out: Path = Path("prot3d.png"),
+) -> None:
+    """3D structure of one gene with SMRs and mutations, from AlphaFold.
+
+    Args:
+        maf: MAF file of the cohort.
+        gene: Hugo symbol or UniProt accession to plot.
+        mode: Rendering mode: "envelope", "cartoon", or "cloud".
+        chain: Chain that holds the gene's protein.
+        atlas: Atlas file. None loads the default atlas.
+        out: PNG file to write.
+    """
+    plot.prot3d(
+        build_mutation(MAFLoader(), maf),
+        build_reference(AtlasLoader(), atlas),
+        gene,
+        mode=mode,
+        chain=chain,
+    )
+    _save_figure(out)
+
+
+def _save_figure(out: Path, dpi: int = 600) -> None:
+    """Save figure to file."""
+    plt.savefig(out, dpi=dpi, bbox_inches="tight")
+    plt.close()
