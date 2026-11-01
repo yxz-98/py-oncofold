@@ -139,7 +139,11 @@ def prot3d(
             stacklevel=2,
         )
 
-    maf = annotate(mutation.subset(gene), gene_reference).collect(engine="streaming")
+    maf = (
+        annotate(mutation, reference)
+        .filter(pl.col("Hugo_Symbol") == gene)
+        .collect(engine="streaming")
+    )
     smr_regions = (
         gene_reference.span()
         .filter(pl.col("uniprot") == uniprot)

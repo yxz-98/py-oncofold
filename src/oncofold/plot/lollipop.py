@@ -64,9 +64,13 @@ def lollipop(
     if var_col is not None and var_col not in mutation.frame.collect_schema().names():
         raise ValueError(f"Column {var_col!r} not found in `mutation.frame`.")
 
-    reference, gene, uniprot, length = _resolve_gene_entries(reference, gene)
+    gene_reference, gene, uniprot, length = _resolve_gene_entries(reference, gene)
 
-    mutation_df = annotate(mutation.subset(gene), reference).collect(engine="streaming")
+    mutation_df = (
+        annotate(mutation, reference)
+        .filter(pl.col("Hugo_Symbol") == gene)
+        .collect(engine="streaming")
+    )
     if mutation_df.is_empty():
         raise ValueError(f"No mutations to plot for {gene!r}.")
 
@@ -90,8 +94,8 @@ def lollipop(
     )
     highlights = (
         None
-        if reference.props is None
-        else reference.span().collect(engine="streaming").filter(pl.col("uniprot") == uniprot)
+        if gene_reference.props is None
+        else gene_reference.span().collect(engine="streaming").filter(pl.col("uniprot") == uniprot)
     )
 
     if ax is None:

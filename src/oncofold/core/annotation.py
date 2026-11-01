@@ -86,8 +86,12 @@ def annotate(mutation: Mutation, reference: Reference) -> pl.LazyFrame:
             )
             overflow = (pl.col("aa_pos") > pl.col("length")).fill_null(False)
 
-            if not hgvsp.filter(overflow).head(1).collect().is_empty():
-                warn("Dropped HGVSp positions over protein length.", stacklevel=2)
+            dropped = hgvsp.filter(overflow).select("uniprot").unique().collect()
+            if dropped_list := dropped["uniprot"].sort().to_list():
+                warn(
+                    f"Dropped HGVSp positions over protein length: {', '.join(dropped_list)}.",
+                    stacklevel=2,
+                )
 
             hgvsp = hgvsp.filter(~overflow).drop("length")
 
