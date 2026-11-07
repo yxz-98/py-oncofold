@@ -1,12 +1,14 @@
 """OncoFold command line: shortcuts to the stats and plots with default arguments."""
 
+import dataclasses
 from pathlib import Path
 
 import cyclopts
 import matplotlib.pyplot as plt
 
 from . import plot
-from .adapters import AtlasLoader, MAFLoader
+from .adapters import AlphaFoldLoader, AtlasLoader, MAFLoader, PDBeLoader
+from .plot.helpers import _resolve_gene_entries
 from .plot.prot3d import Mode
 from .services import stats
 from .services.build import build_mutation, build_reference
@@ -147,26 +149,47 @@ def prot3d(
     gene: str,
     *,
     mode: Mode = "envelope",
+    struct: str = "alphafold",
     chain: str = "A",
     atlas: Path | None = None,
     out: Path = Path("prot3d.png"),
 ) -> None:
-    """3D structure of one gene with SMRs and mutations, from AlphaFold.
+    """3D structure of one gene with SMRs and mutations.
 
     Args:
         maf: MAF file of the cohort.
         gene: Hugo symbol or UniProt accession to plot.
         mode: Rendering mode: "envelope", "cartoon", or "cloud".
-        chain: Chain that holds the gene's protein.
+        struct: The structure to plot by:
+
+            | "alphafold": AlphaFold predicted structure
+            | "pdbe": PDBe experimental structure
+            | PDB ID, file path or URL
+
+        chain: Chain that holds the gene's protein in a PDB ID, file or URL.
+            If `struct` is a PDB ID, used only if PDBe cannot find the protein's chain.
+            Ignored for "alphafold" and "pdbe", which pick the chain automatically.
         atlas: Atlas file. None loads the default atlas.
         out: PNG file to write.
     """
+    reference = build_reference(AtlasLoader(), atlas)
+
+    match struct:
+        case "alphafold":
+            loader = AlphaFoldLoader()
+        case "pdbe":
+            loader = PDBeLoader()
+        case _:
+            uniprot = _resolve_gene_entries(reference, gene)[2]
+            reference = dataclasses.replace(reference, structs={uniprot: struct})
+            loader = PDBeLoader(chain=chain)
+
     plot.prot3d(
         build_mutation(MAFLoader(), maf),
-        build_reference(AtlasLoader(), atlas),
+        reference,
         gene,
         mode=mode,
-        chain=chain,
+        loader=loader,
     )
     _save_figure(out)
 

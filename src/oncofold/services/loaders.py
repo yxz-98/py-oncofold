@@ -2,12 +2,18 @@
 
 import re
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import polars as pl
 from polars._dependencies import pandas as pd
 from validators import url as is_url
+
+from ..core import Structure
+
+UNIPROT_REGEX = re.compile(r"[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2}")
+PDB_ID_REGEX = re.compile(r"[1-9][A-Z0-9]{3}|PDB_[A-Z0-9]{8}|0000[A-Z0-9]{4}", re.IGNORECASE)
 
 
 class Loader[TIn, TOut](ABC):
@@ -52,27 +58,38 @@ class ReferenceLoader(Loader[ReferenceTIn, ReferenceTOut]):
 StructureTIn = str | Path
 
 
-class StructureLoader(Loader[StructureTIn, str]):
-    """Load structure data from a file, URL or UniProt accession as PDB-format text.
+@dataclass
+class StructureLoader(Loader[StructureTIn, Structure]):
+    """Load structure data from a file, URL, UniProt accession or PDB ID as a `Structure`.
 
-    Loaders of other formats are expected to convert and return PDB-format text.
+    Loaders of other formats are expected to convert the structure to PDB-format text.
 
-    UniProt accession is checked against UniProt accession help page regex:
+    UniProt accession (`UNIPROT_REGEX`) is checked against UniProt accession help page regex:
     https://www.uniprot.org/help/accession_numbers.
+
+    PDB ID (`PDB_ID_REGEX`) follows the format described at:
+    https://www.rcsb.org/docs/general-help/identifiers-in-pdb.
+
+    Attributes:
+        chain: Chain that holds the protein. Default is "A".
+        uniprot: UniProt accession of the protein to plot.
+            `plot.prot3d()` set this automatically to have `PDBeLoader` find the chain.
     """
 
+    chain: str = "A"
+    uniprot: str | None = None
+
     @staticmethod
-    def _load_type(data: StructureTIn) -> Literal["file", "url", "uniprot"]:
+    def _load_type(data: StructureTIn) -> Literal["file", "url", "uniprot", "pdb_id"]:
         """Determine the type of structure data to load."""
         if Path(data).resolve().is_file():
             return "file"
         elif is_url(data):
             return "url"
         elif isinstance(data, str):
-            ACCESSION = re.compile(
-                r"[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2}"
-            )
-            if ACCESSION.fullmatch(str(data)):
+            if UNIPROT_REGEX.fullmatch(str(data)):
                 return "uniprot"
+            if PDB_ID_REGEX.fullmatch(str(data)):
+                return "pdb_id"
 
         raise ValueError(f"Invalid structure data: {data}")

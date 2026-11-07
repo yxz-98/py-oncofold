@@ -32,8 +32,10 @@ class Reference:
             and optional `aa_ref` columns.
         props: One row per residue with `uniprot`, `aa_pos`, `state`
             and optional `background_rate` columns.
-        structs: Dict of structure file paths or URLs keyed by UniProt accession.
-            Structures that are `None` or missing are fetched from AlphaFold.
+        structs: Structure source keyed by UniProt accession: a path, URL,
+            UniProt accession or PDB ID. Plotting functions pass each value to
+            `loader`; a PDB ID needs `PDBeLoader`. `None` or a missing
+            entry passes the key's accession.
     """
 
     entries: pl.LazyFrame
@@ -195,6 +197,19 @@ class Mutation:
             sample_col=self.sample_col,
             label=self.label if label is None else label,
         )
+
+
+@dataclass(frozen=True)
+class Structure:
+    """Loaded structure file and the chain of the protein to plot.
+
+    Attributes:
+        struct: Content of the structure file.
+        chain: Chain containing the protein.
+    """
+
+    struct: str
+    chain: str
 
 
 class Exportable(ABC):

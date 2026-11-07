@@ -1,5 +1,6 @@
 """Visualize SMR and mutation distribution in 3D structure."""
 
+import copy
 import warnings
 from typing import Any, Literal
 
@@ -8,7 +9,7 @@ import seaborn as sns
 from matplotlib.axes import Axes
 from matplotlib.colors import to_hex
 
-from ..adapters import PDBLoader, fetch_interpro
+from ..adapters import AlphaFoldLoader, fetch_interpro
 from ..adapters.interpro import Domain
 from ..adapters.pdb import PDB_CHAIN
 from ..core import Mutation, Reference
@@ -44,8 +45,7 @@ def prot3d(
     domain_palette: str = "hls",
     simplify_domains: bool = True,
     show_ligand: bool = True,
-    chain: str = "A",
-    other_chains: dict[str, str] | None = None,
+    chain_colors: dict[str, str] | None = None,
     extra_cmds: list[str] | None = None,
     show_legend: bool = True,
     legend_kws: dict[str, Any] | None = None,
@@ -58,15 +58,17 @@ def prot3d(
 
     Three rendering modes, selected by `mode`:
 
-    - "envelope" (default): protein (specified by `chain`) as a translucent surface
+    - "envelope" (default): protein as a translucent surface
       with SMR cartoon inside. Surface is colored by InterPro domain.
       SMR cartoon is colored by mutation tiers. Falls back to "cartoon" if no SMR.
-    - "cartoon": whole protein (specified by `chain`) as a cartoon ribbon,
+    - "cartoon": whole protein as a cartoon ribbon,
       colored by SMR and mutation.
-    - "cloud": protein (specified by `chain`) as one CA sphere per residue, colored by
+    - "cloud": protein as one CA sphere per residue, colored by
       InterPro domain. Mutated residues are drawn solid, with sphere radius representing
       mutation tier. Non-mutated residues are drawn with transparency.
       See `cloud`. This mode can be plotted directly with `cloud`.
+
+    The protein's chain is determined by `loader.chain`; see `loader` below.
 
     Cartoon colors for "envelope" and "cartoon" modes:
 
@@ -102,16 +104,18 @@ def prot3d(
         show_ligand: If True, show non-protein ligands and nucleic acids in red,
             and turn the view toward them and the SMR.
             "cloud" mode does not draw ligands but will rotate the view toward them if `True`.
-        chain: Chain that holds the gene's protein. Default is "A".
-        other_chains: Color additional chains with ChimeraX colors: `{chain: color}`.
-            Drawn as a flat-colored ribbon alongside `chain`.
-            None hides all other chains but `chain`. Ignored in "cloud" mode.
+        chain_colors: Color additional chains with ChimeraX colors: `{chain: color}`.
+            Drawn as a flat-colored ribbon alongside the protein's chain.
+            None hides all other chains. Ignored in "cloud" mode.
         extra_cmds: ChimeraX commands run after the plot's own, before the view is set.
-            `chain` is in model `#1`; all `other_chains` in model `#2`. Ignored in "cloud" mode.
+            The protein's chain is in model `#1`; chains in `chain_colors` are in model `#2`.
+            Ignored in "cloud" mode.
         show_legend: If True, add a color legend.
         legend_kws: Keyword arguments passed to `matplotlib.offsetbox.AnchoredOffsetbox`.
-        loader: Loader for the structure in `reference.structs`, or for the accession
-            when `structs` has none. None uses `PDBLoader(source="alphafold")`.
+        loader: Loader for the structure in `reference.structs`.
+            `AlphaFoldLoader()` when `None` or not provided.
+            Set the chain on loader to override the default chain "A".
+            `AlphaFoldLoader` and `PDBeLoader` determine the chain automatically.
         ax: Existing Axes; if None, creates a 5x5 figure.
 
     Returns:
@@ -119,7 +123,12 @@ def prot3d(
     """
     gene_reference, gene, uniprot, length = _resolve_gene_entries(reference, gene)
 
-    pdb_text = (loader or PDBLoader(source="alphafold"))(reference.structs.get(uniprot) or uniprot)
+    if loader is not None:
+        loader = copy.copy(loader)
+        loader.uniprot = uniprot
+
+    structure = (loader or AlphaFoldLoader())(reference.structs.get(uniprot) or uniprot)
+    pdb_text, chain = structure.struct, structure.chain
 
     pdb_chains = {
         line[PDB_CHAIN]
@@ -128,9 +137,9 @@ def prot3d(
     }
     if chain not in pdb_chains:
         raise ValueError(f"Chain {chain!r} not in PDB. Available: {sorted(pdb_chains)}.")
-    other_chains = dict(other_chains or {})
-    if missing := sorted(set(other_chains) - pdb_chains):
-        other_chains = {c: color for c, color in other_chains.items() if c in pdb_chains}
+    chain_colors = dict(chain_colors or {})
+    if missing := sorted(set(chain_colors) - pdb_chains):
+        chain_colors = {c: color for c, color in chain_colors.items() if c in pdb_chains}
         warnings.warn(f"Skipping chains not in PDB: {missing}.", stacklevel=2)
     if length is not None and _parse_residues(pdb_text, chain) != set(range(1, length + 1)):
         warnings.warn(
@@ -212,7 +221,7 @@ def prot3d(
     cmds = _build_render_cmds(
         mode,
         chain=chain,
-        other_chains=other_chains,
+        chain_colors=chain_colors,
         show_ligand=show_ligand,
         smr_regions=smr_regions if smr_regions else None,
         smr_pos=smr_pos,
@@ -221,7 +230,7 @@ def prot3d(
     )
     cmds.extend(extra_cmds or [])
     ax = _render_structure(
-        pdb_text, cmds, chain, smr_pos, show_ligand, ax=ax, n_models=2 if other_chains else 1
+        pdb_text, cmds, chain, smr_pos, show_ligand, ax=ax, n_models=2 if chain_colors else 1
     )
 
     if show_legend:
@@ -233,7 +242,7 @@ def prot3d(
 def _build_render_cmds(
     mode: Mode,
     chain: str = "A",
-    other_chains: dict[str, str] | None = None,
+    chain_colors: dict[str, str] | None = None,
     show_ligand: bool = True,
     smr_regions: list[tuple[int, int]] | None = None,
     smr_pos: set[int] | None = None,
@@ -277,9 +286,9 @@ def _build_render_cmds(
         cmds.append(f"transparency #1/{chain} {ENVELOPE_TRANSPARENCY} target s")
 
     # Draw other chains from model #2
-    if other_chains:
+    if chain_colors:
         cmds.append("cartoon style #2 modeHelix tube radius 0.8 width 0.3 thickness 0.3")
-        for other_c, color in other_chains.items():
+        for other_c, color in chain_colors.items():
             cmds.extend([f"show #2/{other_c} cartoon", f"color #2/{other_c} {color}"])
 
     # Show and color any non-protein ligand

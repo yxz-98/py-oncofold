@@ -4,7 +4,10 @@ import json
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
+from ..core import Structure
+from ..services.loaders import StructureTIn
 from .helpers import retry
+from .pdb import PDBLoader, check_pdb
 
 ALPHAFOLD_API = "https://alphafold.ebi.ac.uk/api/prediction"
 
@@ -35,3 +38,20 @@ def load_alphafold(uniprot: str) -> str:
 
     with urlopen(canonical["pdbUrl"], timeout=60) as response:
         return response.read().decode()
+
+
+class AlphaFoldLoader(PDBLoader):
+    """Load an AlphaFold structure file from a UniProt accession.
+
+    Fall back to PDBLoader if not a UniProt accession.
+    """
+
+    def __call__(self, data: StructureTIn) -> Structure:
+        """Load an AlphaFold structure file from a UniProt accession."""
+        if self._load_type(data) != "uniprot":
+            return PDBLoader.__call__(self, data)
+
+        pdb_text = load_alphafold(str(data))
+        check_pdb(pdb_text, data)
+
+        return Structure(pdb_text, self.chain)

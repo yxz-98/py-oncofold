@@ -1,20 +1,13 @@
 """PDB file adapter."""
 
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 from urllib.request import urlopen
-from warnings import warn
 
 from validators import url as is_url
 
+from ..core import Structure
 from ..services.loaders import StructureLoader, StructureTIn
-from .alphafold import load_alphafold
 from .helpers import retry
-
-PROVIDERS = {
-    "alphafold": load_alphafold,
-}
 
 # PDB column slices of ATOM/HETATM records
 PDB_RECORD = slice(0, 6)
@@ -81,43 +74,24 @@ def check_pdb(pdb_text: str, pdb_path: Path | str) -> None:
         raise ValueError(f"{pdb_path} has bad residue numbers or coordinates.") from None
 
 
-@dataclass
 class PDBLoader(StructureLoader):
-    """Load structure data from a PDB file, URL or UniProt accession.
+    """Load structure data from a PDB file or URL.
 
     The URL must be a valid PDB file URL.
 
     Attributes:
-        source: The source of the PDB file.
-            - None falls back to "alphafold".
-            - If `data` is a local path, this is ignored.
-            - If `data` is a UniProt accession, the PDB file is loaded from `source`.
+        chain: Chain that holds the protein. Default is "A".
     """
 
-    source: Literal["alphafold"] | None = None
-
-    def __call__(self, data: StructureTIn) -> str:
-        """Load structure data from a PDB file, URL or `source`."""
-        file_type = self._load_type(data)
-
-        match file_type:
+    def __call__(self, data: StructureTIn) -> Structure:
+        """Load structure data from a PDB file or URL."""
+        match self._load_type(data):
             case "file":
                 pdb_text = load_pdb(data)
             case "url":
                 pdb_text = fetch_pdb(str(data))
-            case "uniprot":
-                if self.source is None:
-                    warn(
-                        f"No source provided for UniProt accession: {data}. "
-                        "Falling back to AlphaFold.",
-                        stacklevel=2,
-                    )
-                    source = "alphafold"
-                else:
-                    source = self.source
-
-                load_source = PROVIDERS[source]
-                pdb_text = load_source(str(data))
+            case _:
+                raise ValueError(f"{type(self).__name__} cannot load {data!r}.") from None
 
         check_pdb(pdb_text, data)
-        return pdb_text
+        return Structure(pdb_text, self.chain)
