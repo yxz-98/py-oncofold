@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 import seaborn as sns
+from Bio.PDB.Polypeptide import standard_aa_names
 from matplotlib.axes import Axes
 from matplotlib.offsetbox import AnchoredOffsetbox, DrawingArea, HPacker, TextArea, VPacker
 from matplotlib.patches import Circle, Rectangle
@@ -18,8 +19,7 @@ from scipy.spatial.transform import Rotation
 
 from ..adapters import render_chimerax
 from ..adapters.interpro import Domain
-from ..adapters.pdb import PDB_CHAIN, PDB_RECORD, PDB_RES_NAME, PDB_RES_NUM, PDB_X, PDB_Y, PDB_Z
-from ..core import Reference, Result
+from ..core import Reference, Result, Structure
 from ..services.build import resolve_entries
 
 if TYPE_CHECKING:
@@ -33,30 +33,7 @@ type SigColType = Literal["fdr_over_bg", "fdr_over_rest", "q_value"]
 COLOR_REST = "#b4b4b4"
 MUT_TIERS = 10  # Max mutation count tiers to show
 
-AMINO_ACIDS = frozenset(
-    [
-        "ALA",
-        "ARG",
-        "ASN",
-        "ASP",
-        "CYS",
-        "GLN",
-        "GLU",
-        "GLY",
-        "HIS",
-        "ILE",
-        "LEU",
-        "LYS",
-        "MET",
-        "PHE",
-        "PRO",
-        "SER",
-        "THR",
-        "TRP",
-        "TYR",
-        "VAL",
-    ]
-)
+AMINO_ACIDS = frozenset(standard_aa_names)
 WATER = frozenset({"DOD", "HOH", "WAT"})
 IONS = frozenset(
     {"BR", "CA", "CD", "CL", "CO", "CU", "FE", "FE2", "IOD", "K", "MG", "MN", "NA", "NI", "ZN"}
@@ -198,9 +175,8 @@ def _rank_muts_per_pos(maf: pl.DataFrame, mut_tiers: int) -> dict[int, int]:
 
 
 def _render_structure(
-    pdb_text: str,
+    structure: Structure,
     cmds: list[str],
-    chain: str,
     smr_pos: set[int],
     show_ligand: bool,
     ax: Axes | None = None,
@@ -211,17 +187,17 @@ def _render_structure(
 
     Arguments are inherited from `prot3d` and `cloud`.
     """
-    orient_cmd = _build_rotate_cmd(pdb_text, smr_pos, chain, show_ligand)
+    orient_cmd = _build_rotate_cmd(structure.atoms, smr_pos, structure.chain, show_ligand)
     cmds = [*cmds, *([orient_cmd] if orient_cmd else [])]
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_pdb = Path(tmp_dir) / "oncofold.pdb"
-        tmp_pdb.write_text(pdb_text)
+        tmp_pdb.write_text(structure.struct)
         tmp_png = Path(tmp_dir) / "oncofold.png"
         render_chimerax(
             [
                 "close session",
-                *[f'open "{tmp_pdb}"'] * n_models,
+                *[f'open "{tmp_pdb}" maxModels 1'] * n_models,
                 "set bgColor white",
                 "graphics silhouettes true width 1 depthJump 0.1",
                 "hide surfaces",
@@ -248,10 +224,10 @@ def _render_structure(
 
 
 def _build_rotate_cmd(
-    pdb_text: str, smr_pos: set[int], chain: str, include_ligand: bool = False
+    atoms: pl.DataFrame, smr_pos: set[int], chain: str, include_ligand: bool = False
 ) -> str | None:
     """Build ChimeraX `turn` command to rotate the protein to face the viewer."""
-    oriented = _compute_optimal_rotation(pdb_text, smr_pos, chain, include_ligand)
+    oriented = _compute_optimal_rotation(atoms, smr_pos, chain, include_ligand)
     if oriented is None:
         return None
     rotation, centroid = oriented
@@ -270,7 +246,7 @@ def _build_rotate_cmd(
 
 
 def _compute_optimal_rotation(
-    pdb_text: str, smr_pos: set[int], chain: str, include_ligand: bool = False
+    atoms: pl.DataFrame, smr_pos: set[int], chain: str, include_ligand: bool = False
 ) -> tuple[Rotation, np.ndarray] | None:
     """Compute the rotation that turns the SMR and ligand (if present) to face the viewer (+Z).
 
@@ -284,40 +260,25 @@ def _compute_optimal_rotation(
         The rotation and the protein centroid it turns about.
         None if protein is absent or the SMR/ligand is concentric with it.
     """
-    protein: list[tuple[float, float, float]] = []
-    smr: list[tuple[float, float, float]] = []
-    ligand: list[tuple[float, float, float]] = []
-    for line in pdb_text.splitlines():
-        rec = line[PDB_RECORD]
-        if not rec.startswith(("ATOM", "HETATM")) or len(line) < PDB_Z.stop:
-            continue
-        try:
-            xyz = (float(line[PDB_X]), float(line[PDB_Y]), float(line[PDB_Z]))
-        except ValueError:
-            continue
-        res_name = line[PDB_RES_NAME].strip()
-        is_amino_acid = rec.startswith("ATOM") and res_name in AMINO_ACIDS
-        if is_amino_acid and line[PDB_CHAIN] != chain:
-            continue
-        if is_amino_acid:  # Protein/SMR atoms
-            protein.append(xyz)
-            try:
-                if int(line[PDB_RES_NUM]) in smr_pos:
-                    smr.append(xyz)
-            except ValueError:
-                pass
-        elif include_ligand and res_name not in WATER | IONS:  # Ligand/complex atoms
-            ligand.append(xyz)
+    xyz = ["x", "y", "z"]
+    is_amino_acid = (pl.col("record") == "ATOM") & pl.col("res_name").is_in(list(AMINO_ACIDS))
+    protein = atoms.filter(is_amino_acid & (pl.col("chain") == chain))  # Protein/SMR atoms
+    smr = protein.filter(pl.col("res_num").is_in(list(smr_pos)))
+    ligand = (  # Ligand/complex atoms
+        atoms.filter(~is_amino_acid & ~pl.col("res_name").is_in(list(WATER | IONS)))
+        if include_ligand
+        else atoms.clear()
+    )
 
-    if not protein:
+    if protein.is_empty():
         return None
-    centroid = np.array(protein).mean(0)
+    centroid = protein.select(xyz).to_numpy().mean(0)
 
     dirs = []
     for coord in (smr, ligand):
-        if not coord:
+        if coord.is_empty():
             continue
-        vec = np.array(coord).mean(0) - centroid
+        vec = coord.select(xyz).to_numpy().mean(0) - centroid
         norm = float(np.linalg.norm(vec))
         if norm > 1e-6:
             dirs.append(vec / norm)

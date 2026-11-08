@@ -7,7 +7,7 @@ from warnings import warn
 from ..core import Structure
 from ..services.loaders import StructureTIn
 from .helpers import retry, skip_on_error
-from .pdb import PDBLoader, check_pdb
+from .pdb import PDBLoader, parse_pdb
 
 PDBE_DOWNLOAD_API = "https://www.ebi.ac.uk/pdbe/entry-files/download"
 PDBE_MAPPINGS_API = "https://www.ebi.ac.uk/pdbe/api/mappings"
@@ -17,7 +17,7 @@ PDBE_UNIPROT_CHAIN_API = f"{PDBE_MAPPINGS_API}/uniprot"
 
 @retry()
 def load_pdbe(entry: str) -> str:
-    """Load PDB-format file fromPDBe of a protein.
+    """Load PDB-format file from PDBe of a protein.
 
     Args:
         entry: 4-character PDB ID, or extended PDB ID with or without the `pdb_` prefix.
@@ -96,6 +96,5 @@ class PDBeLoader(PDBLoader):
                 return PDBLoader.__call__(self, data)
 
         pdb_text = load_pdbe(entry)
-        check_pdb(pdb_text, data)
 
-        return Structure(pdb_text, chain)
+        return Structure(pdb_text, chain, parse_pdb(pdb_text, data))

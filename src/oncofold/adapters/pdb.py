@@ -1,22 +1,18 @@
 """PDB file adapter."""
 
+import io
 from pathlib import Path
+from typing import cast
 from urllib.request import urlopen
 
+import polars as pl
+from Bio.PDB.PDBParser import PDBParser
+from Bio.PDB.Structure import Structure as BioStructure
 from validators import url as is_url
 
 from ..core import Structure
 from ..services.loaders import StructureLoader, StructureTIn
-from .helpers import retry
-
-# PDB column slices of ATOM/HETATM records
-PDB_RECORD = slice(0, 6)
-PDB_ATOM_NAME = slice(12, 16)
-PDB_RES_NAME = slice(17, 20)
-PDB_CHAIN = slice(21, 22)
-PDB_RES_NUM = slice(22, 26)
-PDB_X, PDB_Y, PDB_Z = slice(30, 38), slice(38, 46), slice(46, 54)
-PDB_BFACTOR = slice(60, 66)
+from .helpers import _atom_table, retry
 
 
 @retry()
@@ -57,21 +53,22 @@ def load_pdb(pdb: Path | str) -> str:
     return pdb_text
 
 
-def check_pdb(pdb_text: str, pdb_path: Path | str) -> None:
-    """Check if a PDB file is valid.
+def parse_pdb(pdb_text: str, id: Path | str) -> pl.DataFrame:
+    """Parse a PDB file into the atom table.
 
     Args:
         pdb_text: The PDB file content.
-        pdb_path: The path or URL to the PDB file; only used for error messages.
+        id: The ID for the structure; see `PDBParser.get_structure`.
+
+    Returns:
+        pl.DataFrame: The atom table; see `Structure.atoms`.
     """
-    atoms = [line for line in pdb_text.splitlines() if line.startswith("ATOM")]
-    if not atoms or any(len(line) < PDB_BFACTOR.stop for line in atoms):
-        raise ValueError(f"Missing or shorter than 66 characters ATOM records in {pdb_path}.")
-    try:
-        for line in atoms:
-            _ = int(line[PDB_RES_NUM]), float(line[PDB_X]), float(line[PDB_Y]), float(line[PDB_Z])
-    except ValueError:
-        raise ValueError(f"{pdb_path} has bad residue numbers or coordinates.") from None
+    parser = PDBParser(QUIET=True)
+    atoms = _atom_table(cast(BioStructure, parser.get_structure(str(id), io.StringIO(pdb_text))))
+    if not (atoms["record"] == "ATOM").any():
+        raise ValueError(f"No ATOM records in {id}.")
+
+    return atoms
 
 
 class PDBLoader(StructureLoader):
@@ -93,5 +90,4 @@ class PDBLoader(StructureLoader):
             case _:
                 raise ValueError(f"{type(self).__name__} cannot load {data!r}.") from None
 
-        check_pdb(pdb_text, data)
-        return Structure(pdb_text, self.chain)
+        return Structure(pdb_text, self.chain, parse_pdb(pdb_text, data))

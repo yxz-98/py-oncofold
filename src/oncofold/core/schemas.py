@@ -1,5 +1,7 @@
 """Constants and schemas."""
 
+import polars as pl
+
 # `Reference` attributes
 ENTRIES_COLUMNS = {"uniprot", "gene"}  # optional: "length"
 COORDS_COLUMNS = {"uniprot", "aa_pos", "genome_pos"}  # optional: "aa_ref"
@@ -12,6 +14,20 @@ MUTATION_COLUMNS = {
     "Start_Position",
     "End_Position",
 }  # optional: "HGVSp", "HGVSp_Short", "Variant_Classification"
+
+
+# `Structure` attributes
+ATOMS_SCHEMA = {
+    "record": pl.String,
+    "atom_name": pl.String,
+    "res_name": pl.String,
+    "chain": pl.String,
+    "res_num": pl.Int64,
+    "x": pl.Float64,
+    "y": pl.Float64,
+    "z": pl.Float64,
+}
+
 
 # `Result` attributes
 RESULTS_COLUMNS = {"uniprot", "gene"}

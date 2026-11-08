@@ -7,7 +7,7 @@ import polars as pl
 from matplotlib.axes import Axes
 
 from ..adapters.interpro import Domain
-from ..adapters.pdb import PDB_ATOM_NAME, PDB_CHAIN, PDB_RES_NAME, PDB_RES_NUM
+from ..core import Structure
 from .helpers import (
     AMINO_ACIDS,
     COLOR_REST,
@@ -26,8 +26,7 @@ PIXEL_SIZE = 0.02  # Angstroms per pixel
 
 
 def cloud(
-    pdb_text: str,
-    chain: str = "A",
+    structure: Structure,
     domains: list[Domain] | None = None,
     domain_palette: str = "hls",
     mut_counts: dict[int, int] | None = None,
@@ -43,8 +42,8 @@ def cloud(
     Non-mutated residues are drawn with transparency.
 
     Args:
-        pdb_text: PDB-format text of the structure.
-        chain: Chain that holds the protein. Default is "A".
+        structure: Structure from a loader, e.g. `AlphaFoldLoader()("P42336")`.
+            Its `chain` holds the protein.
         domains: `(accession, name, start, end)` domains to color by, with inclusive
             bounds. Colored like the "envelope" surface of `prot3d`.
             None leaves every residue gray.
@@ -59,7 +58,8 @@ def cloud(
     Returns:
         Axes: The Axes with the rendered structure drawn.
     """
-    residues = _parse_residues(pdb_text, chain)
+    chain = structure.chain
+    residues = _parse_residues(structure.atoms, chain)
     if not residues:
         raise ValueError(f"No amino acid found in chain {chain!r}.")
     domains = domains or []
@@ -80,7 +80,7 @@ def cloud(
         mut_ranks=mut_ranks,
     )
     ax = _render_structure(
-        pdb_text, cmds, chain, smr_pos or set(), rotate_ligand, ax=ax, pixel_size=PIXEL_SIZE
+        structure, cmds, smr_pos or set(), rotate_ligand, ax=ax, pixel_size=PIXEL_SIZE
     )
 
     # Scale legend marker to match ChimeraX pixel size
@@ -109,22 +109,16 @@ def cloud(
     return ax
 
 
-def _parse_residues(pdb_text: str, chain: str) -> set[int]:
+def _parse_residues(atoms: pl.DataFrame, chain: str) -> set[int]:
     """Parse amino acid residue positions of `chain` from CA atoms."""
-    residues: set[int] = set()
-    for line in pdb_text.splitlines():
-        if not line.startswith("ATOM") or len(line) < PDB_RES_NUM.stop:
-            continue
-        if line[PDB_ATOM_NAME].strip() != "CA" or line[PDB_RES_NAME].strip() not in AMINO_ACIDS:
-            continue
-        if line[PDB_CHAIN] != chain:
-            continue
-        try:
-            residues.add(int(line[PDB_RES_NUM]))
-        except ValueError:
-            continue
-
-    return residues
+    return set(
+        atoms.filter(
+            (pl.col("record") == "ATOM")
+            & (pl.col("atom_name") == "CA")
+            & pl.col("res_name").is_in(list(AMINO_ACIDS))
+            & (pl.col("chain") == chain)
+        )["res_num"]
+    )
 
 
 def _build_cloud_cmds(

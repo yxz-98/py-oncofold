@@ -7,6 +7,11 @@ import logging
 from collections.abc import Callable
 from functools import wraps
 
+import polars as pl
+from Bio.PDB.Structure import Structure as BioStructure
+
+from ..core.schemas import ATOMS_SCHEMA
+
 logger = logging.getLogger(__name__)
 
 
@@ -45,3 +50,26 @@ def skip_on_error[**P, T](func: Callable[P, T | None]) -> Callable[P, T | None]:
             return None
 
     return wrapper
+
+
+def _atom_table(structure: BioStructure) -> pl.DataFrame:
+    """Build the atom table for the first model of a Biopython structure.
+
+    See `Structure.atoms`.
+    """
+    model = next(iter(structure), [])
+    rows = [
+        (
+            "ATOM" if residue.id[0] == " " else "HETATM",
+            atom.get_name(),
+            residue.get_resname(),
+            chain.id,
+            residue.id[1],
+            *(float(str(v)) for v in atom.coord),  # Ensure rounding as in the structure file
+        )
+        for chain in model
+        for residue in chain
+        for atom in residue
+    ]
+
+    return pl.DataFrame(rows, schema=ATOMS_SCHEMA, orient="row")

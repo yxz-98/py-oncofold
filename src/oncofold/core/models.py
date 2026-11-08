@@ -13,6 +13,7 @@ import polars as pl
 
 from .helpers import _check_columns
 from .schemas import (
+    ATOMS_SCHEMA,
     COORDS_COLUMNS,
     ENTRIES_COLUMNS,
     MUTATION_COLUMNS,
@@ -201,15 +202,30 @@ class Mutation:
 
 @dataclass(frozen=True)
 class Structure:
-    """Loaded structure file and the chain of the protein to plot.
+    """Loaded structure file with chain of the protein and atoms.
 
     Attributes:
         struct: Content of the structure file.
         chain: Chain containing the protein.
+        atoms: Atoms of the first model, one row per atom and one copy of each atom:
+
+            | record: "ATOM" or "HETATM", as in the file
+            | atom_name: Atom name
+            | res_name: Residue name
+            | chain: Author chain ID
+            | res_num: Author residue number
+            | x, y, z: Coordinates in angstroms
+
+            Column names and types follow `core.schemas.ATOMS_SCHEMA`.
     """
 
     struct: str
     chain: str
+    atoms: pl.DataFrame = field(compare=False)
+
+    def __post_init__(self) -> None:
+        """Check attributes."""
+        _check_columns(ATOMS_SCHEMA, self.atoms)
 
 
 class Exportable(ABC):

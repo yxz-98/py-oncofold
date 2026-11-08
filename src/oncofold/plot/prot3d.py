@@ -11,7 +11,6 @@ from matplotlib.colors import to_hex
 
 from ..adapters import AlphaFoldLoader, fetch_interpro
 from ..adapters.interpro import Domain
-from ..adapters.pdb import PDB_CHAIN
 from ..core import Mutation, Reference
 from ..core.annotation import annotate
 from ..services.loaders import StructureLoader
@@ -128,20 +127,16 @@ def prot3d(
         loader.uniprot = uniprot
 
     structure = (loader or AlphaFoldLoader())(reference.structs.get(uniprot) or uniprot)
-    pdb_text, chain = structure.struct, structure.chain
+    chain = structure.chain
 
-    pdb_chains = {
-        line[PDB_CHAIN]
-        for line in pdb_text.splitlines()
-        if line.startswith("ATOM") and len(line) >= PDB_CHAIN.stop
-    }
+    pdb_chains = set(structure.atoms.filter(pl.col("record") == "ATOM")["chain"].unique())
     if chain not in pdb_chains:
         raise ValueError(f"Chain {chain!r} not in PDB. Available: {sorted(pdb_chains)}.")
     chain_colors = dict(chain_colors or {})
     if missing := sorted(set(chain_colors) - pdb_chains):
         chain_colors = {c: color for c, color in chain_colors.items() if c in pdb_chains}
         warnings.warn(f"Skipping chains not in PDB: {missing}.", stacklevel=2)
-    if length is not None and _parse_residues(pdb_text, chain) != set(range(1, length + 1)):
+    if length is not None and _parse_residues(structure.atoms, chain) != set(range(1, length + 1)):
         warnings.warn(
             f"Chain {chain!r} residues do not match 1-{length} of {gene!r}; "
             "the legend may list residues that are not drawn.",
@@ -184,8 +179,7 @@ def prot3d(
 
     if mode == "cloud":
         return cloud(
-            pdb_text,
-            chain,
+            structure,
             domains=domains,
             domain_palette=domain_palette,
             mut_counts=dict(maf.drop_nulls("aa_pos").group_by("aa_pos").len().iter_rows()),
@@ -230,7 +224,7 @@ def prot3d(
     )
     cmds.extend(extra_cmds or [])
     ax = _render_structure(
-        pdb_text, cmds, chain, smr_pos, show_ligand, ax=ax, n_models=2 if chain_colors else 1
+        structure, cmds, smr_pos, show_ligand, ax=ax, n_models=2 if chain_colors else 1
     )
 
     if show_legend:

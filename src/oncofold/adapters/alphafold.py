@@ -7,7 +7,7 @@ from urllib.request import urlopen
 from ..core import Structure
 from ..services.loaders import StructureTIn
 from .helpers import retry
-from .pdb import PDBLoader, check_pdb
+from .pdb import PDBLoader, parse_pdb
 
 ALPHAFOLD_API = "https://alphafold.ebi.ac.uk/api/prediction"
 
@@ -52,6 +52,5 @@ class AlphaFoldLoader(PDBLoader):
             return PDBLoader.__call__(self, data)
 
         pdb_text = load_alphafold(str(data))
-        check_pdb(pdb_text, data)
 
-        return Structure(pdb_text, self.chain)
+        return Structure(pdb_text, self.chain, parse_pdb(pdb_text, data))

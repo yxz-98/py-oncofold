@@ -62,7 +62,8 @@ StructureTIn = str | Path
 class StructureLoader(Loader[StructureTIn, Structure]):
     """Load structure data from a file, URL, UniProt accession or PDB ID as a `Structure`.
 
-    Loaders of other formats are expected to convert the structure to PDB-format text.
+    Loaders return a `Structure` that keeps the file content as is,
+    with an atom table that follows `ATOMS_SCHEMA`; see `Structure`.
 
     UniProt accession (`UNIPROT_REGEX`) is checked against UniProt accession help page regex:
     https://www.uniprot.org/help/accession_numbers.
