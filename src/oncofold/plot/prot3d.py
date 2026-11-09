@@ -6,10 +6,11 @@ from typing import Any, Literal
 
 import polars as pl
 import seaborn as sns
+from Bio.Data.PDBData import protein_letters_3to1_extended
 from matplotlib.axes import Axes
 from matplotlib.colors import to_hex
 
-from ..adapters import AlphaFoldLoader, fetch_interpro
+from ..adapters import AlphaFoldLoader, fetch_interpro, fetch_protein_sequence
 from ..adapters.interpro import Domain
 from ..core import Mutation, Reference
 from ..core.annotation import annotate
@@ -30,6 +31,7 @@ COLOR_CARTOON_SMR_NO_MUT = "#e2ccf2"  # Light violet
 COLOR_LIGAND = "red"
 MUT_PALETTE = ("Blues", "Purples")  # Out-of-SMR, In-SMR
 ENVELOPE_TRANSPARENCY = 90  # "envelope" mode protein domain color transparency
+MIN_RESIDUE_MATCHING = 1  # Ratio of chain residues matching UniProt at positions
 
 
 Mode = Literal["cartoon", "envelope", "cloud"]
@@ -142,6 +144,15 @@ def prot3d(
             "the legend may list residues that are not drawn.",
             stacklevel=2,
         )
+    sequence = fetch_protein_sequence(uniprot)
+    if sequence is not None:
+        matches, total = _numbering_match(structure.atoms, chain, sequence)
+        if not total or matches / total < MIN_RESIDUE_MATCHING:
+            warnings.warn(
+                f"Chain {chain!r} differs from {uniprot!r} at {total - matches} of {total} "
+                "residues; positions may be drawn at the wrong residues.",
+                stacklevel=2,
+            )
 
     maf = (
         annotate(mutation, reference)
@@ -231,6 +242,22 @@ def prot3d(
         _set_structure_legend(ax, legend_groups, **(legend_kws or {}))
 
     return ax
+
+
+def _numbering_match(atoms: pl.DataFrame, chain: str, sequence: str) -> tuple[int, int]:
+    """Count `chain` residues matching `sequence` at their positions, and residues compared."""
+    residues = atoms.filter(
+        (pl.col("atom_name") == "CA")
+        & (pl.col("chain") == chain)
+        & pl.col("res_num").is_between(1, len(sequence))
+        & pl.col("res_name").is_in(list(protein_letters_3to1_extended))
+    ).unique("res_num")
+    matches = sum(
+        sequence[num - 1] == protein_letters_3to1_extended[name]
+        for num, name in residues.select("res_num", "res_name").iter_rows()
+    )
+
+    return matches, residues.height
 
 
 def _build_render_cmds(

@@ -6,6 +6,7 @@ Recommended to use for adapters with web requests.
 import logging
 from collections.abc import Callable
 from functools import wraps
+from urllib.error import HTTPError
 
 import polars as pl
 from Bio.PDB.Structure import Structure as BioStructure
@@ -28,8 +29,9 @@ def retry[**P, T](max_tries: int = 3) -> Callable[[Callable[P, T]], Callable[P, 
             for _ in range(max_tries - 1):
                 try:
                     return func(*args, **kwargs)
-                except OSError:
-                    pass
+                except OSError as e:
+                    if isinstance(e, HTTPError) and e.code in (400, 404):
+                        raise
 
             return func(*args, **kwargs)
 

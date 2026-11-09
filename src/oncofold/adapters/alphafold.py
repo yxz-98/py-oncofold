@@ -1,7 +1,6 @@
 """AlphaFold API adapter."""
 
 import json
-from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from ..core import Structure
@@ -22,15 +21,8 @@ def load_alphafold(uniprot: str) -> str:
     Returns:
         The PDB file content from AlphaFold.
     """
-    url = f"{ALPHAFOLD_API}/{uniprot}"
-
-    try:
-        with urlopen(url, timeout=30) as response:
-            if response.status == 204:
-                raise ValueError(f"No canonical AlphaFold entry for {uniprot!r}.")
-            entries = json.loads(response.read())
-    except HTTPError:
-        raise ValueError(f"AlphaFold lookup failed for {uniprot!r}.") from None
+    with urlopen(f"{ALPHAFOLD_API}/{uniprot}", timeout=30) as response:
+        entries = json.loads(response.read() or "[]")  # Empty response
 
     canonical = next((e for e in entries if e["uniprotAccession"] == uniprot), None)
     if canonical is None:

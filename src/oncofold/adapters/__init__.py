@@ -9,7 +9,7 @@ from .interpro import fetch_interpro
 from .maf import MAFLoader
 from .pdb import PDBLoader, parse_pdb
 from .pdbe import PDBeLoader
-from .uniprot import fetch_gene_name, fetch_protein_length
+from .uniprot import fetch_gene_name, fetch_protein_length, fetch_protein_sequence
 
 __all__ = [
     "AlphaFoldLoader",
@@ -21,6 +21,7 @@ __all__ = [
     "fetch_gene_name",
     "fetch_interpro",
     "fetch_protein_length",
+    "fetch_protein_sequence",
     "fetch_uniprot_accession",
     "parse_pdb",
     "render_chimerax",

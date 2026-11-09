@@ -1,7 +1,7 @@
 """UniProt API adapter."""
 
 import json
-from urllib.error import HTTPError
+from functools import cache
 from urllib.request import urlopen
 
 from .helpers import retry, skip_on_error
@@ -20,13 +20,24 @@ def fetch_protein_length(uniprot: str) -> int | None:
     Returns:
         Protein sequence length; `None` if UniProt has no such entry or request fails.
     """
-    try:
-        with urlopen(f"{UNIPROT_API}/{uniprot}.json?fields=length", timeout=30) as response:
-            return json.load(response).get("sequence", {}).get("length")
-    except HTTPError as e:
-        if e.code in (404, 400):
-            return None
-        raise
+    with urlopen(f"{UNIPROT_API}/{uniprot}.json?fields=length", timeout=30) as response:
+        return json.load(response).get("sequence", {}).get("length")
+
+
+@skip_on_error
+@cache
+@retry()
+def fetch_protein_sequence(uniprot: str) -> str | None:
+    """Fetch canonical sequence of `uniprot`.
+
+    Args:
+        uniprot: UniProt ID.
+
+    Returns:
+        Protein sequence in one-letter codes; `None` if UniProt has no such entry or request fails.
+    """
+    with urlopen(f"{UNIPROT_API}/{uniprot}.json?fields=sequence", timeout=30) as response:
+        return json.load(response).get("sequence", {}).get("value")
 
 
 @skip_on_error
@@ -42,12 +53,7 @@ def fetch_gene_name(uniprot: str) -> str | None:
     Returns:
         Gene name; `None` if UniProt has no entry or request fails.
     """
-    try:
-        with urlopen(f"{UNIPROT_API}/{uniprot}.json?fields=gene_names", timeout=30) as response:
-            genes = json.load(response).get("genes", [])
-    except HTTPError as e:
-        if e.code in (404, 400):
-            return None
-        raise
+    with urlopen(f"{UNIPROT_API}/{uniprot}.json?fields=gene_names", timeout=30) as response:
+        genes = json.load(response).get("genes", [])
 
     return genes[0].get("geneName", {}).get("value") if genes else None
