@@ -217,11 +217,15 @@ class Structure:
             | x, y, z: Coordinates in angstroms
 
             Column names and types follow `core.schemas.ATOMS_SCHEMA`.
+
+        fmt: Format of the structure file in `struct` use by ChimeraX.
     """
 
     struct: str
     chain: str
     atoms: pl.DataFrame = field(compare=False)
+
+    fmt: str
 
     def __post_init__(self) -> None:
         """Check attributes."""

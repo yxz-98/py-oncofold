@@ -191,13 +191,13 @@ def _render_structure(
     cmds = [*cmds, *([orient_cmd] if orient_cmd else [])]
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_pdb = Path(tmp_dir) / "oncofold.pdb"
-        tmp_pdb.write_text(structure.struct)
+        tmp_struct = Path(tmp_dir) / f"oncofold.{structure.fmt}"
+        tmp_struct.write_text(structure.struct)
         tmp_png = Path(tmp_dir) / "oncofold.png"
         render_chimerax(
             [
                 "close session",
-                *[f'open "{tmp_pdb}" maxModels 1'] * n_models,
+                *[f'open "{tmp_struct}" maxModels 1'] * n_models,
                 "set bgColor white",
                 "graphics silhouettes true width 1 depthJump 0.1",
                 "hide surfaces",

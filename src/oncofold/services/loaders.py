@@ -81,12 +81,10 @@ class StructureLoader(Loader[StructureTIn, Structure]):
     uniprot: str | None = None
 
     @staticmethod
-    def _load_type(data: StructureTIn) -> Literal["file", "url", "uniprot", "pdb_id"]:
+    def _load_type(data: StructureTIn) -> Literal["file", "uniprot", "pdb_id"]:
         """Determine the type of structure data to load."""
-        if Path(data).resolve().is_file():
+        if Path(data).resolve().is_file() or is_url(data):
             return "file"
-        elif is_url(data):
-            return "url"
         elif isinstance(data, str):
             if UNIPROT_REGEX.fullmatch(str(data)):
                 return "uniprot"

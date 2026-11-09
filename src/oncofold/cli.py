@@ -7,7 +7,7 @@ import cyclopts
 import matplotlib.pyplot as plt
 
 from . import plot
-from .adapters import AlphaFoldLoader, AtlasLoader, MAFLoader, PDBeLoader
+from .adapters import AlphaFoldLoader, AtlasLoader, MAFLoader, PDBeLoader, PDBLoader
 from .plot.helpers import _resolve_gene_entries
 from .plot.prot3d import Mode
 from .services import stats
@@ -164,7 +164,7 @@ def prot3d(
 
             | "alphafold": AlphaFold predicted structure
             | "pdbe": PDBe experimental structure
-            | PDB ID, file path or URL
+            | PDB ID, file path or URL; `.pdb` and `.ent` files load as PDB, others as PDBx/mmCIF
 
         chain: Chain that holds the gene's protein in a PDB ID, file or URL.
             If `struct` is a PDB ID, used only if PDBe cannot find the protein's chain.
@@ -182,7 +182,11 @@ def prot3d(
         case _:
             uniprot = _resolve_gene_entries(reference, gene)[2]
             reference = dataclasses.replace(reference, structs={uniprot: struct})
-            loader = PDBeLoader(chain=chain)
+            loader = (
+                PDBLoader(chain=chain)
+                if struct.lower().endswith((".pdb", ".ent"))
+                else PDBeLoader(chain=chain)
+            )
 
     plot.prot3d(
         build_mutation(MAFLoader(), maf),

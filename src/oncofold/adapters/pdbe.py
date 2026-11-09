@@ -1,13 +1,16 @@
 """PDBe API adapter."""
 
 import json
+from dataclasses import dataclass
+from typing import Literal
 from urllib.request import urlopen
 from warnings import warn
 
 from ..core import Structure
 from ..services.loaders import StructureTIn
 from .helpers import retry, skip_on_error
-from .pdb import PDBLoader, parse_pdb
+from .mmcif import MMCIFLoader
+from .structure import parse_structure
 
 PDBE_DOWNLOAD_API = "https://www.ebi.ac.uk/pdbe/entry-files/download"
 PDBE_MAPPINGS_API = "https://www.ebi.ac.uk/pdbe/api/mappings"
@@ -15,22 +18,33 @@ PDBE_BEST_STRUCTURES_API = f"{PDBE_MAPPINGS_API}/best_structures"
 PDBE_UNIPROT_CHAIN_API = f"{PDBE_MAPPINGS_API}/uniprot"
 
 
+type PDBeFmt = Literal["pdb", "mmcif"]
+
+
 @retry()
-def load_pdbe(entry: str) -> str:
-    """Load PDB-format file from PDBe of a protein.
+def load_pdbe(entry: str, fmt: PDBeFmt = "mmcif") -> str:
+    """Load PDB or PDBx/mmCIF file from PDBe of a protein.
 
     Args:
         entry: 4-character PDB ID, or extended PDB ID with or without the `pdb_` prefix.
-            Extended IDs not starting with `pdb_0000` have no PDB file.
+            Extended IDs not starting with `pdb_0000` have no PDB-format file.
+        fmt: Format of the file to load. Default "mmcif".
 
     Returns:
-        The PDB file content from PDBe.
+        The PDB or PDBx/mmCIF file content from PDBe.
     """
     entry = _extended_pdb_id(entry)
-    if not entry.startswith("pdb_0000"):
-        raise ValueError(f"No PDB-format file for {entry!r}.")
+    match fmt:
+        case "pdb":
+            if not entry.startswith("pdb_0000"):
+                raise ValueError(f"No PDB-format file for {entry!r}.")
+            url = f"{PDBE_DOWNLOAD_API}/pdb{entry[8:]}.ent"
+        case "mmcif":
+            url = f"{PDBE_DOWNLOAD_API}/{entry.removeprefix('pdb_0000')}.cif"
+        case _:
+            raise ValueError(f"Invalid format: {fmt}.")
 
-    with urlopen(f"{PDBE_DOWNLOAD_API}/pdb{entry[8:]}.ent", timeout=60) as response:
+    with urlopen(url, timeout=60) as response:
         return response.read().decode()
 
 
@@ -63,7 +77,8 @@ def _extended_pdb_id(pdb_id: str) -> str:
     return f"pdb_{pdb_id.lower().removeprefix('pdb_').zfill(8)}"
 
 
-class PDBeLoader(PDBLoader):
+@dataclass
+class PDBeLoader(MMCIFLoader):
     """Load an experimental structure file from PDBe.
 
     For a UniProt accession, load PDBe's best structure and the chain that
@@ -73,11 +88,17 @@ class PDBeLoader(PDBLoader):
     Recommended to provide the PDB ID for a stable choice as
     ranking of best structures can change.
 
-    Fall back to PDBLoader if not a PDB ID or UniProt accession.
+    Fall back to `MMCIFLoader` if not a PDB ID or UniProt accession.
+
+    Attributes:
+        chain: Chain that holds the protein. Default is "A".
+        fmt: Format of the file to load from PDBe. Default "mmcif".
     """
 
+    fmt: PDBeFmt = "mmcif"
+
     def __call__(self, data: StructureTIn) -> Structure:
-        """Load a structure from PDBe by PDB ID or UniProt accession, or from a PDB file or URL."""
+        """Load a structure from PDBe by PDB ID or UniProt accession, or from a file or URL."""
         match self._load_type(data):
             case "uniprot":
                 best = fetch_best_structure_id_chain(str(data))
@@ -92,9 +113,9 @@ class PDBeLoader(PDBLoader):
                         stacklevel=2,
                     )
                     chain = self.chain
-            case _:  # PDB file or URL
-                return PDBLoader.__call__(self, data)
+            case _:  # Structure file or URL
+                return MMCIFLoader.__call__(self, data)
 
-        pdb_text = load_pdbe(entry)
+        text = load_pdbe(entry, self.fmt)
 
-        return Structure(pdb_text, chain, parse_pdb(pdb_text, data))
+        return Structure(text, chain, parse_structure(text, self.fmt, data), fmt=self.fmt)

@@ -7,14 +7,17 @@ from .chimerax import send_cmds as send_chimerax_cmds
 from .hgnc import fetch_uniprot_accession
 from .interpro import fetch_interpro
 from .maf import MAFLoader
-from .pdb import PDBLoader, parse_pdb
+from .mmcif import MMCIFLoader
+from .pdb import PDBLoader
 from .pdbe import PDBeLoader
+from .structure import load_structure, parse_structure
 from .uniprot import fetch_gene_name, fetch_protein_length, fetch_protein_sequence
 
 __all__ = [
     "AlphaFoldLoader",
     "AtlasLoader",
     "MAFLoader",
+    "MMCIFLoader",
     "PDBLoader",
     "PDBeLoader",
     "cache_atlas",
@@ -23,7 +26,8 @@ __all__ = [
     "fetch_protein_length",
     "fetch_protein_sequence",
     "fetch_uniprot_accession",
-    "parse_pdb",
+    "load_structure",
+    "parse_structure",
     "render_chimerax",
     "send_chimerax_cmds",
 ]
