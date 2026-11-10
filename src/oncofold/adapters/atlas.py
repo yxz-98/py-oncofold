@@ -101,6 +101,8 @@ def load_atlas(
             | length: Amino acid length (optional)
             | aa_pos: Amino acid position number
             | aa_ref: Reference amino acid (optional)
+            | codon: Reference codon on the coding strand (optional);
+                needs all three `genome_pos` to identify synonymous mutations.
             | genome_pos: Comma-joined genome positions of the residue
             | background_rate: Background rate (optional)
             | state: Amino acid state for determining region of interest
@@ -144,7 +146,7 @@ class AtlasLoader(ReferenceLoader):
         """Load reference data from an Atlas file."""
         atlas_tb = load_atlas(data)
         entries_cols = self._exist_cols(atlas_tb, ENTRIES_COLUMNS.union({"length"}))
-        coords_cols = self._exist_cols(atlas_tb, COORDS_COLUMNS.union({"aa_ref"}))
+        coords_cols = self._exist_cols(atlas_tb, COORDS_COLUMNS.union({"aa_ref", "codon"}))
         props_cols = self._exist_cols(atlas_tb, PROPS_COLUMNS.union({"background_rate"}))
 
         entries = self._drop_nulls(
@@ -155,13 +157,14 @@ class AtlasLoader(ReferenceLoader):
         )
         coords = (
             self._drop_nulls(
-                self._add_optional_columns(atlas_tb.select(coords_cols), ["aa_ref"]),
+                self._add_optional_columns(atlas_tb.select(coords_cols), ["aa_ref", "codon"]),
                 list(COORDS_COLUMNS),
             )
             .group_by(["uniprot", "aa_pos"])
             .agg(
                 genome_pos=pl.col("genome_pos").first().str.split(",").cast(pl.List(pl.Int64)),
                 aa_ref=pl.col("aa_ref").first(),
+                codon=pl.col("codon").first(),
             )
         )
         props = (

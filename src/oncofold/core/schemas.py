@@ -4,7 +4,7 @@ import polars as pl
 
 # `Reference` attributes
 ENTRIES_COLUMNS = {"uniprot", "gene"}  # optional: "length"
-COORDS_COLUMNS = {"uniprot", "aa_pos", "genome_pos"}  # optional: "aa_ref"
+COORDS_COLUMNS = {"uniprot", "aa_pos", "genome_pos"}  # optional: "aa_ref", "codon"
 PROPS_COLUMNS = {"uniprot", "aa_pos", "state"}  # optional: "background_rate"
 
 

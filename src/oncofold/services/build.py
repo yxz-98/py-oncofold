@@ -20,6 +20,7 @@ def build_mutation(
     sample_col: str = "Tumor_Sample_Barcode",
     label: str | None = None,
     genes: str | Sequence[str] | None = None,
+    silent_classes: str | Sequence[str] | None = None,
 ) -> Mutation:
     """Build `Mutation` object with the specified adapter.
 
@@ -29,6 +30,8 @@ def build_mutation(
         sample_col: The column containing sample/donor unique identifiers.
         label: The label to assign to the `Mutation` object as cohort name.
         genes: The genes to filter the `Mutation` object by Hugo symbol.
+        silent_classes: `Variant_Classification` value(s) of synonymous mutations,
+            used when `HGVSp` and the atlas `codon` cannot tell. Empty to not use the column.
 
     Returns:
         A `Mutation` object.
@@ -42,7 +45,15 @@ def build_mutation(
     if label is None and isinstance(data, (str, Path)):
         label = Path(data).stem
 
-    return Mutation(frame, sample_col=sample_col, label=label)
+    silent_classes = (
+        (silent_classes,)
+        if isinstance(silent_classes, str)
+        else tuple(silent_classes)
+        if silent_classes is not None
+        else None
+    )
+
+    return Mutation(frame, sample_col=sample_col, label=label, silent_classes=silent_classes)
 
 
 def build_reference(

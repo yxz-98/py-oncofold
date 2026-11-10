@@ -30,7 +30,7 @@ class Reference:
     Attributes:
         entries: One row per protein with `uniprot`, `gene` and optional `length` columns.
         coords: One row per residue with `uniprot`, `aa_pos`, `genome_pos`
-            and optional `aa_ref` columns.
+            and optional `aa_ref` and `codon` columns.
         props: One row per residue with `uniprot`, `aa_pos`, `state`
             and optional `background_rate` columns.
         structs: Structure source keyed by UniProt accession: a path, URL,
@@ -150,11 +150,14 @@ class Mutation:
             and optional `HGVSp`, `HGVSp_Short`, `Variant_Classification`
         sample_col: The column containing sample/donor unique identifiers.
         label: Optional label to assign to the mutation cohort.
+        silent_classes: `Variant_Classification` values of synonymous SNVs,
+            used when `HGVSp` and the atlas `codon` cannot tell.
     """
 
     frame: pl.LazyFrame
     sample_col: str = "Tumor_Sample_Barcode"
     label: str | None = None
+    silent_classes: tuple[str, ...] | None = None
 
     _annotated: dict[int, tuple[ReferenceType, pl.LazyFrame]] = field(
         default_factory=dict, init=False, repr=False, compare=False
@@ -197,6 +200,7 @@ class Mutation:
             self.frame.filter(pl.col("Hugo_Symbol").is_in(v)),
             sample_col=self.sample_col,
             label=self.label if label is None else label,
+            silent_classes=self.silent_classes,
         )
 
 

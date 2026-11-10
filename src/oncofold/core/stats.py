@@ -37,7 +37,6 @@ def enrich_stats(
         `fold_change`, `log2fc`, `p_over_bg`, `p_over_rest`, `fdr_over_bg`
         and `fdr_over_rest`.
     """
-    annotated = _drop_synonymous(annotated)
     props = props.with_columns(in_smr=pl.col("state") > 0)
 
     n_few_mut, n_no_smr, no_props, no_bg, no_length = 0, 0, [], [], []
@@ -158,7 +157,6 @@ def compare_stats(
     Returns:
         `CompareResult` with one row per protein.
     """
-    annotated_a, annotated_b = _drop_synonymous(annotated_a), _drop_synonymous(annotated_b)
 
     def _smr_counts(df: pl.DataFrame, label: str, sample_col: str) -> pl.DataFrame:
         return (
@@ -221,28 +219,6 @@ def compare_stats(
     df = df.with_columns(pl.Series("q_value", fdr))
 
     return CompareResult(frame=df.sort("p_value"))
-
-
-def _drop_synonymous(annotated: pl.DataFrame) -> pl.DataFrame:
-    """Drop protein-level synonymous mutations, which the background rate does not cover."""
-    hgvsp_col = next(
-        (c for c in ("HGVSp", "HGVSp_Short") if c in annotated.collect_schema().names()), None
-    )
-
-    if hgvsp_col is None:
-        warn("No `HGVSp` or `HGVSp_Short` column; silent mutations might be counted.", stacklevel=4)
-        return annotated
-
-    aa = pl.col(hgvsp_col).str.extract_groups(r"^p\.\(?([A-Za-z*]+)\d+([A-Za-z*]+)\)?$")
-    annotated = annotated.filter(
-        pl.when(
-            pl.col(hgvsp_col).str.contains("=|%3D") | (aa.struct.field("1") == aa.struct.field("2"))
-        )
-        .then(False)
-        .otherwise(True)
-    )
-
-    return annotated
 
 
 def _enrich_binomial(gene_mut: pl.DataFrame, p_exp: float) -> float:
