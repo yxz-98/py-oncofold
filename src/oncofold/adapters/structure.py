@@ -8,6 +8,7 @@ from urllib.request import urlopen
 import polars as pl
 from Bio.PDB.MMCIFParser import MMCIFParser
 from Bio.PDB.PDBParser import PDBParser
+from Bio.PDB.Polypeptide import PPBuilder
 from Bio.PDB.Structure import Structure as BioStructure
 from validators import url as is_url
 
@@ -87,10 +88,16 @@ def _atom_table(structure: BioStructure) -> pl.DataFrame:
             chain.id,
             residue.id[1],
             *(float(str(v)) for v in atom.coord),  # Ensure rounding as in the structure file
+            (chain.id, residue.id),
         )
         for chain in model
         for residue in chain
         for atom in residue
     ]
+
+    # Identify residues within a peptide
+    peptides = PPBuilder().build_peptides(model, aa_only=False) if rows else []
+    in_peptides = {(r.get_parent().id, r.id) for peptide in peptides for r in peptide}
+    rows = [(*row, residue in in_peptides) for *row, residue in rows]
 
     return pl.DataFrame(rows, schema=ATOMS_SCHEMA, orient="row")

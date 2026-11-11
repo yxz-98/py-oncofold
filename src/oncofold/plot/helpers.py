@@ -2,6 +2,7 @@
 
 import colorsys
 import tempfile
+import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -11,7 +12,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 import seaborn as sns
-from Bio.PDB.Polypeptide import standard_aa_names
 from matplotlib.axes import Axes
 from matplotlib.offsetbox import AnchoredOffsetbox, DrawingArea, HPacker, TextArea, VPacker
 from matplotlib.patches import Circle, Rectangle
@@ -33,11 +33,7 @@ type SigColType = Literal["fdr_over_bg", "fdr_over_rest", "q_value"]
 COLOR_REST = "#b4b4b4"
 MUT_TIERS = 10  # Max mutation count tiers to show
 
-AMINO_ACIDS = frozenset(standard_aa_names)
 WATER = frozenset({"DOD", "HOH", "WAT"})
-IONS = frozenset(
-    {"BR", "CA", "CD", "CL", "CO", "CU", "FE", "FE2", "IOD", "K", "MG", "MN", "NA", "NI", "ZN"}
-)
 
 
 def _default_sig_col(result: Result) -> SigColType:
@@ -114,6 +110,15 @@ def _pack_domain_into_rows(
     return rows
 
 
+def _parse_residues(atoms: pl.DataFrame, chain: str) -> set[int]:
+    """Parse amino acid residue positions of `chain` from CA atoms."""
+    return set(
+        atoms.filter(
+            pl.col("in_peptide") & (pl.col("atom_name") == "CA") & (pl.col("chain") == chain)
+        )["res_num"]
+    )
+
+
 def _domain_colors(accessions: Iterable[str], palette: str = "hls") -> dict[str, str]:
     """Map InterPro accessions to hex colors from a seaborn `palette`.
 
@@ -174,20 +179,59 @@ def _rank_muts_per_pos(maf: pl.DataFrame, mut_tiers: int) -> dict[int, int]:
     return tiers
 
 
+def _select_ligands(atoms: pl.DataFrame, chain: str, ligands: bool | list[str]) -> pl.DataFrame:
+    """Select atoms of the ligands to draw and turn the view toward."""
+    residue_cols = ["chain", "res_num", "res_name"]
+    ligand_atoms = atoms.filter(
+        (pl.col("record") == "HETATM")
+        & ~pl.col("res_name").is_in(list(WATER))
+        & ~pl.col("in_peptide")
+    )
+
+    if isinstance(ligands, bool):
+        on_chain = ligand_atoms.filter(
+            (pl.col("chain") == chain) & (pl.len().over(residue_cols) > 1)
+        )
+        return on_chain if ligands else atoms.clear()
+
+    selected = []
+    missing = []
+    for entry in ligands:
+        res_chain, sep, res_num = entry.partition(":")
+        found = ligand_atoms.filter(
+            (pl.col("chain") == res_chain) & (pl.col("res_num") == int(res_num))
+            if sep
+            else (pl.col("chain") == chain) & (pl.col("res_name") == entry)
+        )
+        if found.is_empty():
+            missing.append(entry)
+            continue
+
+        selected.append(found)
+
+    if missing:
+        warnings.warn(
+            f"Skipping missing ligands: {missing}.",
+            stacklevel=3,
+        )
+
+    return pl.concat([atoms.clear(), *selected]).unique(maintain_order=True)
+
+
 def _render_structure(
     structure: Structure,
     cmds: list[str],
     smr_pos: set[int],
-    show_ligand: bool,
+    ligand_atoms: pl.DataFrame,
     ax: Axes | None = None,
     n_models: int = 1,
     pixel_size: float | None = None,
 ) -> Axes:
     """Render ChimeraX commands and draw into Axes.
 
-    Arguments are inherited from `prot3d` and `cloud`.
+    Arguments are inherited from `prot3d` and `cloud`; `ligand_atoms` from `_select_ligands`.
     """
-    orient_cmd = _build_rotate_cmd(structure.atoms, smr_pos, structure.chain, show_ligand)
+    orient_cmd = _build_rotate_cmd(structure.atoms, smr_pos, structure.chain, ligand_atoms)
     cmds = [*cmds, *([orient_cmd] if orient_cmd else [])]
 
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -224,10 +268,10 @@ def _render_structure(
 
 
 def _build_rotate_cmd(
-    atoms: pl.DataFrame, smr_pos: set[int], chain: str, include_ligand: bool = False
+    atoms: pl.DataFrame, smr_pos: set[int], chain: str, ligand_atoms: pl.DataFrame
 ) -> str | None:
     """Build ChimeraX `turn` command to rotate the protein to face the viewer."""
-    oriented = _compute_optimal_rotation(atoms, smr_pos, chain, include_ligand)
+    oriented = _compute_optimal_rotation(atoms, smr_pos, chain, ligand_atoms)
     if oriented is None:
         return None
     rotation, centroid = oriented
@@ -246,36 +290,28 @@ def _build_rotate_cmd(
 
 
 def _compute_optimal_rotation(
-    atoms: pl.DataFrame, smr_pos: set[int], chain: str, include_ligand: bool = False
+    atoms: pl.DataFrame, smr_pos: set[int], chain: str, ligand_atoms: pl.DataFrame
 ) -> tuple[Rotation, np.ndarray] | None:
-    """Compute the rotation that turns the SMR and ligand (if present) to face the viewer (+Z).
+    """Compute the rotation that turns the SMR and ligands (if any) to face the viewer (+Z).
 
     The sum of the unit vectors from the protein centroid to the SMR centroid
-    (and to the ligand centroid, if included) points along +Z.
-
-    Ligand/complex refers to HETATM records or non-protein ATOM records,
-    excluding `WATER` and `IONS`.
+    and to the centroid of `ligand_atoms` selected by `_select_ligands` points along +Z.
 
     Returns:
         The rotation and the protein centroid it turns about.
         None if protein is absent or the SMR/ligand is concentric with it.
     """
     xyz = ["x", "y", "z"]
-    is_amino_acid = (pl.col("record") == "ATOM") & pl.col("res_name").is_in(list(AMINO_ACIDS))
-    protein = atoms.filter(is_amino_acid & (pl.col("chain") == chain))  # Protein/SMR atoms
+    # Protein/SMR atoms
+    protein = atoms.filter(pl.col("in_peptide") & (pl.col("chain") == chain))
     smr = protein.filter(pl.col("res_num").is_in(list(smr_pos)))
-    ligand = (  # Ligand/complex atoms
-        atoms.filter(~is_amino_acid & ~pl.col("res_name").is_in(list(WATER | IONS)))
-        if include_ligand
-        else atoms.clear()
-    )
 
     if protein.is_empty():
         return None
     centroid = protein.select(xyz).to_numpy().mean(0)
 
     dirs = []
-    for coord in (smr, ligand):
+    for coord in (smr, ligand_atoms):
         if coord.is_empty():
             continue
         vec = coord.select(xyz).to_numpy().mean(0) - centroid

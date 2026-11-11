@@ -9,12 +9,13 @@ from matplotlib.axes import Axes
 from ..adapters.interpro import Domain
 from ..core import Structure
 from .helpers import (
-    AMINO_ACIDS,
     COLOR_REST,
     MUT_TIERS,
     _domain_colors,
+    _parse_residues,
     _rank_muts_per_pos,
     _render_structure,
+    _select_ligands,
     _set_color_legend,
 )
 
@@ -31,7 +32,7 @@ def cloud(
     domain_palette: str = "hls",
     mut_counts: dict[int, int] | None = None,
     smr_pos: set[int] | None = None,
-    rotate_ligand: bool = True,
+    ligands: bool | list[str] = True,
     show_legend: bool = True,
     legend_kws: dict[str, Any] | None = None,
     ax: Axes | None = None,
@@ -50,7 +51,8 @@ def cloud(
         domain_palette: Color palette for domain classification accepted by `seaborn.color_palette`.
         mut_counts: Residue position as keys, mutation count as values.
         smr_pos: Residue positions of the SMR to turn toward the viewer.
-        rotate_ligand: If True, include ligand centroids in the sum vector for rotation.
+        ligands: Ligands to turn the view toward. See `prot3d.ligands`.
+            Ligands are not drawn but turned toward.
         show_legend: If True, add a legend of the domains and the mutation sphere sizes.
         legend_kws: Keyword arguments passed to `matplotlib.offsetbox.AnchoredOffsetbox`.
         ax: Existing Axes; if None, creates a 5x5 figure.
@@ -80,7 +82,12 @@ def cloud(
         mut_ranks=mut_ranks,
     )
     ax = _render_structure(
-        structure, cmds, smr_pos or set(), rotate_ligand, ax=ax, pixel_size=PIXEL_SIZE
+        structure,
+        cmds,
+        smr_pos or set(),
+        _select_ligands(structure.atoms, chain, ligands),
+        ax=ax,
+        pixel_size=PIXEL_SIZE,
     )
 
     # Scale legend marker to match ChimeraX pixel size
@@ -107,18 +114,6 @@ def cloud(
         _set_color_legend(ax, legend_groups, **(legend_kws or {}))
 
     return ax
-
-
-def _parse_residues(atoms: pl.DataFrame, chain: str) -> set[int]:
-    """Parse amino acid residue positions of `chain` from CA atoms."""
-    return set(
-        atoms.filter(
-            (pl.col("record") == "ATOM")
-            & (pl.col("atom_name") == "CA")
-            & pl.col("res_name").is_in(list(AMINO_ACIDS))
-            & (pl.col("chain") == chain)
-        )["res_num"]
-    )
 
 
 def _build_cloud_cmds(

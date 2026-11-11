@@ -15,15 +15,17 @@ from ..adapters.interpro import Domain
 from ..core import Mutation, Reference
 from ..core.annotation import annotate
 from ..services.loaders import StructureLoader
-from .cloud import _parse_residues, cloud
+from .cloud import cloud
 from .helpers import (
     COLOR_REST,
     MUT_TIERS,
     _domain_colors,
     _pack_domain_into_rows,
+    _parse_residues,
     _rank_muts_per_pos,
     _render_structure,
     _resolve_gene_entries,
+    _select_ligands,
     _set_color_legend,
 )
 
@@ -45,7 +47,7 @@ def prot3d(
     color_domains: bool | list[Domain] = True,
     domain_palette: str = "hls",
     simplify_domains: bool = True,
-    show_ligand: bool = True,
+    ligands: bool | list[str] = True,
     chain_colors: dict[str, str] | None = None,
     extra_cmds: list[str] | None = None,
     show_legend: bool = True,
@@ -55,7 +57,7 @@ def prot3d(
 ) -> Axes:
     """Visualize protein structure with SMR highlighting and mutations.
 
-    SMRs are turned to face the viewer, along with ligands when `show_ligand` is True.
+    SMRs are turned to face the viewer, along with the ligands chosen by `ligands`.
 
     Three rendering modes, selected by `mode`:
 
@@ -102,9 +104,17 @@ def prot3d(
             Used by "envelope" and "cloud" modes only.
         simplify_domains: If True, label domains with their InterPro short name;
             otherwise, with the full name.
-        show_ligand: If True, show non-protein ligands and nucleic acids in red,
-            and turn the view toward them and the SMR.
-            "cloud" mode does not draw ligands but will rotate the view toward them if `True`.
+        ligands: Ligands to draw in red and turn the view toward.
+            Ligands are HETATM residues other than water, single-atom ions and modified amino acids.
+            Providing a list can override the default choice.
+            "cloud" mode does not draw ligands but turns the view toward them.
+
+            | `True`: ligands on the protein's chain with more than one atom.
+            | `False`: no ligands.
+            | List: ligands named if on protein chain (list["ligand_name"]), or given by
+              chain and residue number (list["chain:residue_number"]). Overriding
+              default exclusions.
+
         chain_colors: Color additional chains with ChimeraX colors: `{chain: color}`.
             Drawn as a flat-colored ribbon alongside the protein's chain.
             None hides all other chains. Ignored in "cloud" mode.
@@ -138,10 +148,11 @@ def prot3d(
     if missing := sorted(set(chain_colors) - pdb_chains):
         chain_colors = {c: color for c, color in chain_colors.items() if c in pdb_chains}
         warnings.warn(f"Skipping chains not in PDB: {missing}.", stacklevel=2)
-    if length is not None and _parse_residues(structure.atoms, chain) != set(range(1, length + 1)):
+    residues = _parse_residues(structure.atoms, chain)
+    if length is not None and residues != set(range(1, length + 1)):
         warnings.warn(
             f"Chain {chain!r} residues do not match 1-{length} of {gene!r}; "
-            "the legend may list residues that are not drawn.",
+            "positions outside them are not drawn.",
             stacklevel=2,
         )
     sequence = fetch_protein_sequence(uniprot)
@@ -174,8 +185,8 @@ def prot3d(
         raise ValueError(f"{gene!r} has no SMR and no mutations to show.")
 
     # Fall back to cartoon if no SMR
-    if mode == "envelope" and not smr_pos:
-        warnings.warn(f"No SMR for {gene!r}; drawing cartoon.", stacklevel=2)
+    if mode == "envelope" and not (smr_pos & residues):
+        warnings.warn(f"No SMR of {gene!r} in chain {chain!r}; drawing cartoon.", stacklevel=2)
         mode = "cartoon"
 
     domains = []
@@ -195,16 +206,17 @@ def prot3d(
             domain_palette=domain_palette,
             mut_counts=dict(maf.drop_nulls("aa_pos").group_by("aa_pos").len().iter_rows()),
             smr_pos=smr_pos,
-            rotate_ligand=show_ligand,
+            ligands=ligands,
             show_legend=show_legend,
             legend_kws=legend_kws,
             ax=ax,
         )
 
     legend_groups: dict[str, tuple[str, str | None]] = {}
-    in_palette = MUT_PALETTE[1] if (mut_ranks.keys() & smr_pos) else None
-    out_palette = MUT_PALETTE[0] if (mut_ranks.keys() - smr_pos) else None
-    match mode, bool(smr_pos):
+    drawn_muts = mut_ranks.keys() & residues
+    in_palette = MUT_PALETTE[1] if (drawn_muts & smr_pos) else None
+    out_palette = MUT_PALETTE[0] if (drawn_muts - smr_pos) else None
+    match mode, bool(smr_pos & residues):
         case "envelope", _:
             legend_groups[""] = (COLOR_REST, in_palette)
         case "cartoon", True:
@@ -223,11 +235,12 @@ def prot3d(
             for acc, _name, start, end in domains
         ]
 
+    ligand_atoms = _select_ligands(structure.atoms, chain, ligands)
     cmds = _build_render_cmds(
         mode,
         chain=chain,
         chain_colors=chain_colors,
-        show_ligand=show_ligand,
+        ligand_atoms=ligand_atoms,
         smr_regions=smr_regions if smr_regions else None,
         smr_pos=smr_pos,
         mut_ranks=mut_ranks,
@@ -235,7 +248,7 @@ def prot3d(
     )
     cmds.extend(extra_cmds or [])
     ax = _render_structure(
-        structure, cmds, smr_pos, show_ligand, ax=ax, n_models=2 if chain_colors else 1
+        structure, cmds, smr_pos, ligand_atoms, ax=ax, n_models=2 if chain_colors else 1
     )
 
     if show_legend:
@@ -264,7 +277,7 @@ def _build_render_cmds(
     mode: Mode,
     chain: str = "A",
     chain_colors: dict[str, str] | None = None,
-    show_ligand: bool = True,
+    ligand_atoms: pl.DataFrame | None = None,
     smr_regions: list[tuple[int, int]] | None = None,
     smr_pos: set[int] | None = None,
     mut_ranks: dict[int, int] | None = None,
@@ -312,16 +325,17 @@ def _build_render_cmds(
         for other_c, color in chain_colors.items():
             cmds.extend([f"show #2/{other_c} cartoon", f"color #2/{other_c} {color}"])
 
-    # Show and color any non-protein ligand
-    if show_ligand:
-        cmds.extend(
-            [
-                "show #1 & ligand atoms",
-                "style #1 & ligand stick",
-                f"color #1 & ligand {COLOR_LIGAND}",
-                f"color #1 & nucleic-acid {COLOR_LIGAND}",
-            ]
+    # Show and color the ligands from `_select_ligands`
+    if ligand_atoms is not None and not ligand_atoms.is_empty():
+        spec = " | ".join(
+            f"#1/{c}:{r}"
+            for c, r in (
+                ligand_atoms.unique(["chain", "res_num"], maintain_order=True)
+                .select("chain", "res_num")
+                .iter_rows()
+            )
         )
+        cmds.extend([f"show {spec} atoms", f"style {spec} stick", f"color {spec} {COLOR_LIGAND}"])
 
     return cmds
 

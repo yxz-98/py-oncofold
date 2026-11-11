@@ -26,6 +26,7 @@ ATOMS_SCHEMA = {
     "x": pl.Float64,
     "y": pl.Float64,
     "z": pl.Float64,
+    "in_peptide": pl.Boolean,
 }
 
 

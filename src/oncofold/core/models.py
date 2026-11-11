@@ -219,6 +219,7 @@ class Structure:
             | chain: Author chain ID
             | res_num: Author residue number
             | x, y, z: Coordinates in angstroms
+            | in_peptide: True if part of a protein chain, modified amino acids included
 
             Column names and types follow `core.schemas.ATOMS_SCHEMA`.
 

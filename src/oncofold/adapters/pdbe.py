@@ -25,9 +25,16 @@ type PDBeFmt = Literal["pdb", "mmcif"]
 def load_pdbe(entry: str, fmt: PDBeFmt = "mmcif") -> str:
     """Load PDB or PDBx/mmCIF file from PDBe of a protein.
 
+    Note:
+        Future notes on the new wwPDB PDB ID format:
+            Only new 12-character IDs will be issued after July 20, 2027, according to wwPDB:
+            https://www.wwpdb.org/documentation/new-format-for-pdb-ids.
+            Previous 4-character PDB IDs will be accessed via "pdb_0000" prefix.
+            The legacy PDB-formatted files will not be available for new entries.
+
     Args:
         entry: 4-character PDB ID, or extended PDB ID with or without the `pdb_` prefix.
-            Extended IDs not starting with `pdb_0000` have no PDB-format file.
+            OncoFold supports both the legacy and new PDB ID formats.
         fmt: Format of the file to load. Default "mmcif".
 
     Returns:
