@@ -2,7 +2,7 @@
 
 import copy
 import warnings
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import polars as pl
 import seaborn as sns
@@ -15,7 +15,7 @@ from ..adapters.interpro import Domain
 from ..core import Mutation, Reference
 from ..core.annotation import annotate
 from ..services.loaders import StructureLoader
-from .cloud import cloud
+from .cloud import _cloud
 from .helpers import (
     COLOR_REST,
     MUT_TIERS,
@@ -69,7 +69,6 @@ def prot3d(
     - "cloud": protein as one CA sphere per residue, colored by
       InterPro domain. Mutated residues are drawn solid, with sphere radius representing
       mutation tier. Non-mutated residues are drawn with transparency.
-      See `cloud`. This mode can be plotted directly with `cloud`.
 
     The protein's chain is determined by `loader.chain`; see `loader` below.
 
@@ -132,6 +131,8 @@ def prot3d(
     Returns:
         Axes: The Axes with the rendered structure drawn.
     """
+    if mode not in (valid_modes := get_args(Mode)):
+        raise ValueError(f"Invalid mode {mode!r}; use one of {', '.join(map(repr, valid_modes))}.")
     gene_reference, gene, uniprot, length = _resolve_gene_entries(reference, gene)
 
     if loader is not None:
@@ -179,6 +180,8 @@ def prot3d(
         if gene_reference.props is not None
         else []
     )
+
+    # Calculate mutation ranks
     mut_ranks = _rank_muts_per_pos(maf, mut_tiers=MUT_TIERS)
     smr_pos = {p for start, end in smr_regions for p in range(start, end + 1)}
     if not smr_pos and not mut_ranks:
@@ -189,6 +192,7 @@ def prot3d(
         warnings.warn(f"No SMR of {gene!r} in chain {chain!r}; drawing cartoon.", stacklevel=2)
         mode = "cartoon"
 
+    # Build domains and domain colors
     domains = []
     if mode in ("envelope", "cloud") and color_domains:
         domains = (
@@ -198,20 +202,44 @@ def prot3d(
         )
         domains = _pack_domain_into_rows(domains, domain_stacking_n=1)
         domains = domains[0][1] if domains else []
+    domain_colors = _domain_colors({acc for acc, *_ in domains}, domain_palette)
+
+    # Select ligands
+    ligand_atoms = _select_ligands(structure.atoms, chain, ligands)
 
     if mode == "cloud":
-        return cloud(
+        return _cloud(
             structure,
+            residues=residues,
+            mut_ranks=mut_ranks,
+            ligand_atoms=ligand_atoms,
             domains=domains,
-            domain_palette=domain_palette,
-            mut_counts=dict(maf.drop_nulls("aa_pos").group_by("aa_pos").len().iter_rows()),
+            domain_colors=domain_colors,
             smr_pos=smr_pos,
-            ligands=ligands,
             show_legend=show_legend,
             legend_kws=legend_kws,
             ax=ax,
         )
 
+    # Build domain commands
+    domain_cmds = [
+        f"color #1/{chain}:{start}-{end} {to_hex(sns.saturate(domain_colors[acc]))} target s"
+        for acc, _name, start, end in domains
+    ]
+
+    # Build commands and render structure
+    if mode == "envelope":
+        cmds = _envelope_cmds(
+            chain, smr_regions, smr_pos, mut_ranks, domain_cmds, chain_colors, ligand_atoms
+        )
+    else:
+        cmds = _cartoon_cmds(chain, smr_regions, smr_pos, mut_ranks, chain_colors, ligand_atoms)
+    cmds.extend(extra_cmds or [])
+    ax = _render_structure(
+        structure, cmds, smr_pos, ligand_atoms, ax=ax, n_models=2 if chain_colors else 1
+    )
+
+    # Build legend groups
     legend_groups: dict[str, tuple[str, str | None]] = {}
     drawn_muts = mut_ranks.keys() & residues
     in_palette = MUT_PALETTE[1] if (drawn_muts & smr_pos) else None
@@ -224,33 +252,6 @@ def prot3d(
             legend_groups["Outside SMR"] = (COLOR_REST, out_palette)
         case "cartoon", False:
             legend_groups["Mutations"] = (COLOR_REST, out_palette)
-        case _:
-            raise ValueError(f"Invalid mode {mode!r}; use 'envelope', 'cartoon' or 'cloud'.")
-
-    domain_cmds = None
-    if domains:
-        domain_colors = _domain_colors({acc for acc, *_ in domains}, domain_palette)
-        domain_cmds = [
-            f"color #1/{chain}:{start}-{end} {to_hex(sns.saturate(domain_colors[acc]))} target s"
-            for acc, _name, start, end in domains
-        ]
-
-    ligand_atoms = _select_ligands(structure.atoms, chain, ligands)
-    cmds = _build_render_cmds(
-        mode,
-        chain=chain,
-        chain_colors=chain_colors,
-        ligand_atoms=ligand_atoms,
-        smr_regions=smr_regions if smr_regions else None,
-        smr_pos=smr_pos,
-        mut_ranks=mut_ranks,
-        domain_cmds=domain_cmds,
-    )
-    cmds.extend(extra_cmds or [])
-    ax = _render_structure(
-        structure, cmds, smr_pos, ligand_atoms, ax=ax, n_models=2 if chain_colors else 1
-    )
-
     if show_legend:
         _set_structure_legend(ax, legend_groups, **(legend_kws or {}))
 
@@ -273,36 +274,77 @@ def _numbering_match(atoms: pl.DataFrame, chain: str, sequence: str) -> tuple[in
     return matches, residues.height
 
 
-def _build_render_cmds(
-    mode: Mode,
-    chain: str = "A",
-    chain_colors: dict[str, str] | None = None,
-    ligand_atoms: pl.DataFrame | None = None,
-    smr_regions: list[tuple[int, int]] | None = None,
-    smr_pos: set[int] | None = None,
-    mut_ranks: dict[int, int] | None = None,
-    domain_cmds: list[str] | None = None,
+def _envelope_cmds(
+    chain: str,
+    smr_regions: list[tuple[int, int]],
+    smr_pos: set[int],
+    mut_ranks: dict[int, int],
+    domain_cmds: list[str] | None,
+    chain_colors: dict[str, str],
+    ligand_atoms: pl.DataFrame,
 ) -> list[str]:
-    """Build ChimeraX render command list for the given `mode` and `chain`.
+    """Build ChimeraX commands of "envelope" mode in paint order: a later command wins.
+
+    `chain` plotted in model `#1`; other chains plotted in model `#2`.
+    """
+    return [
+        *_show_cartoon_cmds(chain, f"#1/{chain}:{_smr_ranges_to_str(smr_regions)}"),
+        *_mutation_color_cmds(chain, smr_pos, mut_ranks),
+        "lighting default",
+        *_surface_cmds(chain, domain_cmds),
+        *_partner_chain_cmds(chain_colors),
+        *_ligand_cmds(ligand_atoms),
+    ]
+
+
+def _cartoon_cmds(
+    chain: str,
+    smr_regions: list[tuple[int, int]],
+    smr_pos: set[int],
+    mut_ranks: dict[int, int],
+    chain_colors: dict[str, str],
+    ligand_atoms: pl.DataFrame,
+) -> list[str]:
+    """Build ChimeraX commands of "cartoon" mode in paint order: a later command wins.
 
     `chain` plotted in model `#1`; other chains plotted in model `#2`.
     """
     smr_spec = f"#1/{chain}:{_smr_ranges_to_str(smr_regions)}" if smr_regions else None
 
+    return [
+        *_show_cartoon_cmds(chain, f"#1/{chain}"),
+        *_smr_color_cmds(smr_spec),
+        *_mutation_color_cmds(chain, smr_pos, mut_ranks),
+        "lighting default",
+        *_partner_chain_cmds(chain_colors),
+        *_ligand_cmds(ligand_atoms),
+    ]
+
+
+def _show_cartoon_cmds(chain: str, spec: str) -> list[str]:
+    """Show `spec` as cartoon, with the cartoon of `chain` gray."""
     cmds = []
     # Set up cartoon style for model #1
-    if mode == "envelope":  # Only SMR cartoon
-        if smr_spec:
-            cmds.append(f"show {smr_spec} cartoon")
-    else:  # "cartoon": whole protein as ribbon
-        cmds.append(f"show #1/{chain} cartoon")
+    cmds.append(f"show {spec} cartoon")
     cmds.append("cartoon style #1 width 3 thickness 1.5")
 
     # Color cartoon gray
     cmds.append(f"color #1/{chain} {COLOR_REST} target c")
+    return cmds
+
+
+def _smr_color_cmds(smr_spec: str | None) -> list[str]:
+    """Color the SMR cartoon light violet, under the mutation colors."""
+    cmds = []
     # Color non-mutated SMR
-    if mode == "cartoon" and smr_spec:
+    if smr_spec:
         cmds.append(f"color {smr_spec} {COLOR_CARTOON_SMR_NO_MUT} target c")
+    return cmds
+
+
+def _mutation_color_cmds(chain: str, smr_pos: set[int], mut_ranks: dict[int, int]) -> list[str]:
+    """Color the cartoon of mutated residues by tier, in purple inside SMR and blue outside."""
+    cmds = []
     # Color mutated residues
     tier_groups: dict[tuple[bool, int], list[int]] = {}
     for pos, tier in sorted((mut_ranks or {}).items()):
@@ -311,20 +353,33 @@ def _build_render_cmds(
     for (in_smr, tier), positions in tier_groups.items():
         color = _mut_colors(MUT_PALETTE[in_smr])[tier - 1]  # False: outside SMR, True: inside SMR
         cmds.append(f"color #1/{chain}:{','.join(map(str, positions))} {color} target c")
-    cmds.append("lighting default")
+    return cmds
 
+
+def _surface_cmds(chain: str, domain_cmds: list[str] | None) -> list[str]:
+    """Draw `chain` as a gray translucent surface, colored by `domain_cmds`."""
+    cmds = []
     # Add translucent surface colored by domain
-    if mode == "envelope":
-        cmds.extend([f"surface #1/{chain}", f"color #1/{chain} {COLOR_REST} target s"])
-        cmds.extend(domain_cmds or [])
-        cmds.append(f"transparency #1/{chain} {ENVELOPE_TRANSPARENCY} target s")
+    cmds.extend([f"surface #1/{chain}", f"color #1/{chain} {COLOR_REST} target s"])
+    cmds.extend(domain_cmds or [])
+    cmds.append(f"transparency #1/{chain} {ENVELOPE_TRANSPARENCY} target s")
+    return cmds
 
+
+def _partner_chain_cmds(chain_colors: dict[str, str]) -> list[str]:
+    """Draw the `chain_colors` chains from model `#2` as flat-colored tubes."""
+    cmds = []
     # Draw other chains from model #2
     if chain_colors:
         cmds.append("cartoon style #2 modeHelix tube radius 0.8 width 0.3 thickness 0.3")
         for other_c, color in chain_colors.items():
             cmds.extend([f"show #2/{other_c} cartoon", f"color #2/{other_c} {color}"])
+    return cmds
 
+
+def _ligand_cmds(ligand_atoms: pl.DataFrame | None) -> list[str]:
+    """Show the ligands of `ligand_atoms` as red sticks."""
+    cmds = []
     # Show and color the ligands from `_select_ligands`
     if ligand_atoms is not None and not ligand_atoms.is_empty():
         spec = " | ".join(

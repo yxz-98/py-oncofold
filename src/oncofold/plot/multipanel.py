@@ -22,7 +22,7 @@ def multipanel(
 
     Note:
         The grid is fixed before any plot is drawn, so OncoFold plots that size
-        their content from their Axes, such as `lollipop` and `cloud`, stay correct.
+        their content from their Axes, such as `lollipop` and `prot3d(mode="cloud")`, stay correct.
         Legends for those plots are drawn outside a grid cell. Use `wspace` or `hspace`
         to leave room for them; a legend in the last column needs a wider `figsize`.
 

@@ -8,16 +8,7 @@ from matplotlib.axes import Axes
 
 from ..adapters.interpro import Domain
 from ..core import Structure
-from .helpers import (
-    COLOR_REST,
-    MUT_TIERS,
-    _domain_colors,
-    _parse_residues,
-    _rank_muts_per_pos,
-    _render_structure,
-    _select_ligands,
-    _set_color_legend,
-)
+from .helpers import COLOR_REST, MUT_TIERS, _render_structure, _set_color_legend
 
 CLOUD_NO_MUT_RADIUS = 1.0
 CLOUD_MUT_RADIUS = (1.2, 2.8)  # Mutated CA sphere radius range scaled by `MUT_TIERS`
@@ -26,13 +17,14 @@ CLOUD_NO_MUT_TRANSPARENCY = 30
 PIXEL_SIZE = 0.02  # Angstroms per pixel
 
 
-def cloud(
+def _cloud(
     structure: Structure,
-    domains: list[Domain] | None = None,
-    domain_palette: str = "hls",
-    mut_counts: dict[int, int] | None = None,
+    residues: set[int],
+    mut_ranks: dict[int, int],
+    ligand_atoms: pl.DataFrame,
+    domains: list[Domain],
+    domain_colors: dict[str, str],
     smr_pos: set[int] | None = None,
-    ligands: bool | list[str] = True,
     show_legend: bool = True,
     legend_kws: dict[str, Any] | None = None,
     ax: Axes | None = None,
@@ -42,52 +34,21 @@ def cloud(
     Mutated residues are drawn solid, with sphere radius representing mutation tier.
     Non-mutated residues are drawn with transparency.
 
-    Args:
-        structure: Structure from a loader, e.g. `AlphaFoldLoader()("P42336")`.
-            Its `chain` holds the protein.
-        domains: `(accession, name, start, end)` domains to color by, with inclusive
-            bounds. Colored like the "envelope" surface of `prot3d`.
-            None leaves every residue gray.
-        domain_palette: Color palette for domain classification accepted by `seaborn.color_palette`.
-        mut_counts: Residue position as keys, mutation count as values.
-        smr_pos: Residue positions of the SMR to turn toward the viewer.
-        ligands: Ligands to turn the view toward. See `prot3d.ligands`.
-            Ligands are not drawn but turned toward.
-        show_legend: If True, add a legend of the domains and the mutation sphere sizes.
-        legend_kws: Keyword arguments passed to `matplotlib.offsetbox.AnchoredOffsetbox`.
-        ax: Existing Axes; if None, creates a 5x5 figure.
-
-    Returns:
-        Axes: The Axes with the rendered structure drawn.
+    See `prot3d` for more details.
     """
     chain = structure.chain
-    residues = _parse_residues(structure.atoms, chain)
     if not residues:
         raise ValueError(f"No amino acid found in chain {chain!r}.")
-    domains = domains or []
-    maf = pl.DataFrame(
-        {"aa_pos": [pos for pos, n in (mut_counts or {}).items() for _ in range(n)]},
-        schema={"aa_pos": pl.Int64},
-    )
-    mut_ranks = _rank_muts_per_pos(maf, mut_tiers=MUT_TIERS)
-    domain_colors = _domain_colors({acc for acc, *_ in domains}, domain_palette)
 
-    cmds = _build_cloud_cmds(
-        chain=chain,
-        residues=residues,
-        domain_cmds=[
-            f"color #1/{chain}:{start}-{end}@CA {domain_colors[acc]}"
-            for acc, _name, start, end in domains
-        ],
-        mut_ranks=mut_ranks,
-    )
+    domain_cmds = [
+        f"color #1/{chain}:{start}-{end}@CA {domain_colors[acc]}"
+        for acc, _name, start, end in domains
+    ]
+
+    # Build commands and render structure
+    cmds = _cloud_cmds(chain=chain, residues=residues, domain_cmds=domain_cmds, mut_ranks=mut_ranks)
     ax = _render_structure(
-        structure,
-        cmds,
-        smr_pos or set(),
-        _select_ligands(structure.atoms, chain, ligands),
-        ax=ax,
-        pixel_size=PIXEL_SIZE,
+        structure, cmds, smr_pos or set(), ligand_atoms, ax=ax, pixel_size=PIXEL_SIZE
     )
 
     # Scale legend marker to match ChimeraX pixel size
@@ -96,6 +57,7 @@ def cloud(
     pt_per_px = min(box.width / img_w, box.height / img_h) * 72 / ax.figure.dpi
     pt_per_angstrom = pt_per_px / PIXEL_SIZE
 
+    # Build legend groups
     legend_groups: dict[str, list[tuple[str, str] | tuple[str, str, float]]] = {}
     if domains:
         names = {acc: name for acc, name, *_ in domains}
@@ -116,13 +78,16 @@ def cloud(
     return ax
 
 
-def _build_cloud_cmds(
+def _cloud_cmds(
     chain: str,
     residues: set[int],
-    domain_cmds: list[str],
+    domain_cmds: list[str] | None,
     mut_ranks: dict[int, int],
 ) -> list[str]:
-    """Build ChimeraX render command list for `chain`."""
+    """Build ChimeraX commands of "cloud" mode in paint order.
+
+    `chain` plotted in model `#1`.
+    """
 
     def spec(positions: Iterable[int]) -> str:
         return f"#1/{chain}:{','.join(map(str, sorted(positions)))}@CA"
@@ -135,7 +100,7 @@ def _build_cloud_cmds(
         "lighting soft",
         "camera ortho",
     ]
-    cmds.extend(domain_cmds)
+    cmds.extend(domain_cmds or [])
 
     if mutated := (residues & mut_ranks.keys()):
         if no_mut := residues - mutated:

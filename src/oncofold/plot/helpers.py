@@ -229,7 +229,7 @@ def _render_structure(
 ) -> Axes:
     """Render ChimeraX commands and draw into Axes.
 
-    Arguments are inherited from `prot3d` and `cloud`; `ligand_atoms` from `_select_ligands`.
+    Arguments are inherited from `prot3d` and `_cloud`; `ligand_atoms` from `_select_ligands`.
     """
     orient_cmd = _build_rotate_cmd(structure.atoms, smr_pos, structure.chain, ligand_atoms)
     cmds = [*cmds, *([orient_cmd] if orient_cmd else [])]
