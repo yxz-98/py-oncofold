@@ -125,4 +125,4 @@ class PDBeLoader(MMCIFLoader):
 
         text = load_pdbe(entry, self.fmt)
 
-        return Structure(text, chain, parse_structure(text, self.fmt, data), fmt=self.fmt)
+        return parse_structure(text, self.fmt, data, chain)

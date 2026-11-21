@@ -10,6 +10,9 @@ from warnings import warn
 from weakref import ReferenceType
 
 import polars as pl
+from Bio.PDB.Atom import DisorderedAtom
+from Bio.PDB.Polypeptide import PPBuilder
+from Bio.PDB.Structure import Structure as BioStructure
 
 from .helpers import _check_columns
 from .schemas import (
@@ -204,14 +207,16 @@ class Mutation:
         )
 
 
-@dataclass(frozen=True)
-class Structure:
-    """Loaded structure file with chain of the protein and atoms.
+class Structure(BioStructure):
+    """Structure object of loaded structure file.
+
+    Inherits from the Biopython `BioStructure` class, with additional attributes.
 
     Attributes:
-        struct: Content of the structure file.
+        struct: Content of the structure file text.
         chain: Chain containing the protein.
-        atoms: Atoms of the first model, one row per atom and one copy of each atom:
+        atoms: Atoms of the first model, one row per atom and one copy of each atom,
+            built from the Biopython structure on each access:
 
             | record: "ATOM" or "HETATM", as in the file
             | atom_name: Atom name
@@ -226,15 +231,46 @@ class Structure:
         fmt: Format of the structure file in `struct` use by ChimeraX.
     """
 
-    struct: str
-    chain: str
-    atoms: pl.DataFrame = field(compare=False)
+    def __init__(self, id: str, struct: str, chain: str, fmt: str) -> None:
+        """Initialize an empty structure with `id`; `adapters.parse_structure` fills it."""
+        super().__init__(id)
 
-    fmt: str
+        self.struct = struct
+        self.chain = chain
+        self.fmt = fmt
 
-    def __post_init__(self) -> None:
-        """Check attributes."""
-        _check_columns(ATOMS_SCHEMA, self.atoms)
+    @property
+    def atoms(self) -> pl.DataFrame:
+        """Build the atom table for the first model in a Biopython structure."""
+        model = next(iter(self), [])
+        rows = [
+            (
+                "ATOM" if residue.id[0] == " " else "HETATM",
+                atom.get_name(),
+                residue.get_resname(),
+                chain.id,
+                residue.id[1],
+                *(float(str(v)) for v in atom.coord),  # Ensure rounding as in the structure file
+                (chain.id, residue.id),
+            )
+            for chain in model
+            for residue in chain
+            for atom in residue
+        ]
+
+        # Keep the same selected alternate locations
+        selected = [(a, a.get_altloc()) for a in self.get_atoms() if isinstance(a, DisorderedAtom)]
+
+        # Identify residues within a peptide
+        peptides = PPBuilder().build_peptides(model, aa_only=False) if rows else []
+        in_peptides = {(r.get_parent().id, r.id) for peptide in peptides for r in peptide}
+        rows = [(*row, residue in in_peptides) for *row, residue in rows]
+
+        # Restore the selected alternate locations
+        for atom, altloc in selected:
+            atom.disordered_select(altloc)
+
+        return pl.DataFrame(rows, schema=ATOMS_SCHEMA, orient="row")
 
 
 class Exportable(ABC):

@@ -66,4 +66,4 @@ class AlphaFoldLoader(PDBLoader):
 
         text = load_alphafold(str(data), self.fmt)
 
-        return Structure(text, self.chain, parse_structure(text, self.fmt, data), fmt=self.fmt)
+        return parse_structure(text, self.fmt, data, self.chain)

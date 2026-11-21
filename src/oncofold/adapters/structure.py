@@ -5,14 +5,12 @@ from pathlib import Path
 from typing import Literal, cast
 from urllib.request import urlopen
 
-import polars as pl
 from Bio.PDB.MMCIFParser import MMCIFParser
 from Bio.PDB.PDBParser import PDBParser
-from Bio.PDB.Polypeptide import PPBuilder
-from Bio.PDB.Structure import Structure as BioStructure
+from Bio.PDB.StructureBuilder import StructureBuilder
 from validators import url as is_url
 
-from ..core.schemas import ATOMS_SCHEMA
+from ..core import Structure
 from .helpers import retry
 
 
@@ -48,56 +46,46 @@ def load_structure(input: Path | str) -> str:
     return text
 
 
-def parse_structure(text: str, fmt: Literal["pdb", "mmcif"], id: Path | str) -> pl.DataFrame:
-    """Parse a PDB or PDBx/mmCIF file into the atom table.
+def parse_structure(
+    text: str, fmt: Literal["pdb", "mmcif"], id: Path | str, chain: str
+) -> Structure:
+    """Parse a PDB or PDBx/mmCIF file into a `Structure` object.
 
     Args:
         text: The PDB or PDBx/mmCIF file content.
         fmt: The format of `text`.
         id: The ID for the structure; see `PDBParser.get_structure` and `MMCIFParser.get_structure`.
+        chain: Chain that holds the protein.
 
     Returns:
-        pl.DataFrame: The atom table; see `Structure.atoms`.
+        Structure: The parsed structure; see `Structure`.
     """
+    builder = _StructureBuilder(text, chain, fmt)
     match fmt:
         case "pdb":
-            parser = PDBParser(QUIET=True)
+            parser = PDBParser(QUIET=True, structure_builder=builder)
         case "mmcif":
-            parser = MMCIFParser(QUIET=True)
+            parser = MMCIFParser(QUIET=True, structure_builder=builder)
         case _:
             raise ValueError(f"Invalid format: {fmt}.")
 
-    atoms = _atom_table(cast(BioStructure, parser.get_structure(str(id), io.StringIO(text))))
-    if not (atoms["record"] == "ATOM").any():
+    structure = cast(Structure, parser.get_structure(str(id), io.StringIO(text)))
+    if not (structure.atoms["record"] == "ATOM").any():
         raise ValueError(f"No ATOM records in {id} when parsed as {fmt}.")
 
-    return atoms
+    return structure
 
 
-def _atom_table(structure: BioStructure) -> pl.DataFrame:
-    """Build the atom table for the first model of a Biopython structure.
+class _StructureBuilder(StructureBuilder):
+    """OncoFold `Structure` builder.
 
-    See `Structure.atoms`.
+    Inherits from `Bio.PDB.StructureBuilder`. See `core.models.Structure` for more details.
     """
-    model = next(iter(structure), [])
-    rows = [
-        (
-            "ATOM" if residue.id[0] == " " else "HETATM",
-            atom.get_name(),
-            residue.get_resname(),
-            chain.id,
-            residue.id[1],
-            *(float(str(v)) for v in atom.coord),  # Ensure rounding as in the structure file
-            (chain.id, residue.id),
-        )
-        for chain in model
-        for residue in chain
-        for atom in residue
-    ]
 
-    # Identify residues within a peptide
-    peptides = PPBuilder().build_peptides(model, aa_only=False) if rows else []
-    in_peptides = {(r.get_parent().id, r.id) for peptide in peptides for r in peptide}
-    rows = [(*row, residue in in_peptides) for *row, residue in rows]
+    def __init__(self, struct: str, chain: str, fmt: str) -> None:
+        super().__init__()
+        self._fields = (struct, chain, fmt)
 
-    return pl.DataFrame(rows, schema=ATOMS_SCHEMA, orient="row")
+    def init_structure(self, structure_id: str) -> None:
+        """Initialize a new `Structure` with given ID."""
+        self.structure = Structure(structure_id, *self._fields)
