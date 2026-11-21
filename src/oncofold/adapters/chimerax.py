@@ -1,14 +1,17 @@
 """ChimeraX adapters."""
 
 import json
+import re
 import shutil
 import socket
 import subprocess
 import sys
 import time
+from functools import cache
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
+from warnings import warn
 
 INSTALL_MSG = (
     "OncoFold requires ChimeraX to be installed separately.\n"
@@ -22,8 +25,12 @@ LICENSE_MSG = (
 
 
 CHIMERAX_MACOS_BUNDLE = "edu.ucsf.cgl.ChimeraX"
-CHIMERAX_LINUX_EXECUTABLE = ["chimerax", "ChimeraX"]
+CHIMERAX_LINUX_EXECUTABLE = ["chimerax", "ChimeraX", "chimerax-daily"]
 CHIMERAX_WINDOWS_EXECUTABLE = ["chimerax.exe", "ChimeraX.exe"]
+
+# ChimeraX versions
+OFFSCREEN_CAMERA_VERSION = (1, 13)  # Linux only for `camera` command to work offscreen
+
 
 SAVE_CMD = 'set bgColor white; save "{out_path}" {size} supersample 3 transparentBackground true'
 SAVE_SIZE = "width 5000 height 5000"
@@ -41,6 +48,7 @@ def render_structure(
     """Render structure in ChimeraX and save a screenshot.
 
     Works on platforms ChimeraX supports. ChimeraX must be installed separately.
+    Newest version of ChimeraX is used if multiple installations are found.
 
     Args:
         cmds: List of ChimeraX commands to execute.
@@ -48,7 +56,8 @@ def render_structure(
         out: Save a screenshot of the rendered structure to this path. Default is None.
         headless: If True, run ChimeraX headless. If False, launch ChimeraX in GUI mode.
             Note: ChimeraX headless mode is ONLY supported on Linux and
-            thus ignored on other platforms.
+            thus ignored on other platforms. Older versions of ChimeraX before
+            `OFFSCREEN_CAMERA_VERSION` might still not work offscreen.
         interactive: Launch ChimeraX with the ability to interact with it via REST API.
             Setting `interactive` to `True` overrides the `headless` as `False`
             and ignores the `out` parameter.
@@ -67,23 +76,26 @@ def render_structure(
     try:
         if path is not None:
             binary = str(path)
-        elif sys.platform == "darwin":
-            lookup = subprocess.run(
-                ["mdfind", f'kMDItemCFBundleIdentifier == "{CHIMERAX_MACOS_BUNDLE}"'],
-                capture_output=True,
-                text=True,
-            )
-            if lookup.returncode == 0 and lookup.stdout.strip():
-                for app_path in lookup.stdout.strip().splitlines():
-                    candidate = Path(app_path) / "Contents" / "MacOS" / "ChimeraX"
-                    if candidate.exists():
-                        binary = str(candidate)
-                        break
-        elif sys.platform == "linux":
-            binary = next((p for c in CHIMERAX_LINUX_EXECUTABLE if (p := shutil.which(c))), None)
-        elif sys.platform == "win32":
-            binary = next((p for c in CHIMERAX_WINDOWS_EXECUTABLE if (p := shutil.which(c))), None)
-            win_flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+        else:
+            found: list[str] = []
+            if sys.platform == "darwin":
+                lookup = subprocess.run(
+                    ["mdfind", f'kMDItemCFBundleIdentifier == "{CHIMERAX_MACOS_BUNDLE}"'],
+                    capture_output=True,
+                    text=True,
+                )
+                found = [
+                    str(p)
+                    for app in lookup.stdout.splitlines()
+                    if (p := Path(app) / "Contents" / "MacOS" / "ChimeraX").exists()
+                ]
+            elif sys.platform == "linux":
+                found = [p for c in CHIMERAX_LINUX_EXECUTABLE if (p := shutil.which(c))]
+            elif sys.platform == "win32":
+                found = [p for c in CHIMERAX_WINDOWS_EXECUTABLE if (p := shutil.which(c))]
+                win_flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+
+            binary = max(found, key=_version, default=None)
 
         if binary is None:
             raise FileNotFoundError(
@@ -103,11 +115,16 @@ def render_structure(
     argv = [binary]
 
     # Headless mode arguments
-    headless_args = (
-        ["--nogui", "--offscreen", "--silent"]
-        if headless and sys.platform == "linux" and not interactive
-        else ["--silent"]
-    )
+    offscreen = headless and sys.platform == "linux" and not interactive
+    camera = any(c.startswith("camera") for c in cmds)
+    if offscreen and camera and _version(binary) < OFFSCREEN_CAMERA_VERSION:
+        warn(
+            "Fall back to on screen rendering for ChimeraX before version "
+            f"{'.'.join(map(str, OFFSCREEN_CAMERA_VERSION))}.",
+            stacklevel=2,
+        )
+        offscreen = False
+    headless_args = ["--nogui", "--offscreen", "--silent"] if offscreen else ["--silent"]
     argv += headless_args
 
     # ChimeraX commands
@@ -205,3 +222,15 @@ def send_cmds(
         raise RuntimeError(f"Failed to save structure screenshot to {out_path}.")
 
     return out_path
+
+
+@cache
+def _version(binary: str) -> tuple[int, int]:
+    """Get ChimeraX version in (major, minor) format.
+
+    Returns (0, 0) if unreadable.
+    """
+    result = subprocess.run([binary, "--version"], capture_output=True, text=True)
+    match = re.search(r"version: (\d+)\.(\d+)", result.stdout + result.stderr)
+
+    return (int(match[1]), int(match[2])) if match else (0, 0)
