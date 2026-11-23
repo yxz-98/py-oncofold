@@ -223,16 +223,17 @@ def _render_structure(
     cmds: list[str],
     smr_pos: set[int],
     ligand_atoms: pl.DataFrame,
-    ax: Axes | None = None,
     n_models: int = 1,
     pixel_size: float | None = None,
+    extra_cmds: Sequence[str] = (),
+    ax: Axes | None = None,
 ) -> Axes:
     """Render ChimeraX commands and draw into Axes.
 
     Arguments are inherited from `prot3d` and `_cloud`; `ligand_atoms` from `_select_ligands`.
     """
-    orient_cmd = _build_rotate_cmd(structure.atoms, smr_pos, structure.chain, ligand_atoms)
-    cmds = [*cmds, *([orient_cmd] if orient_cmd else [])]
+    orient_cmd = _build_rotate_cmd(structure.atoms, structure.chain, smr_pos, ligand_atoms)
+    cmds = [*cmds, *([orient_cmd] if orient_cmd else []), *extra_cmds]
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_struct = Path(tmp_dir) / f"oncofold.{structure.fmt}"
@@ -268,10 +269,10 @@ def _render_structure(
 
 
 def _build_rotate_cmd(
-    atoms: pl.DataFrame, smr_pos: set[int], chain: str, ligand_atoms: pl.DataFrame
+    atoms: pl.DataFrame, chain: str, smr_pos: set[int], ligand_atoms: pl.DataFrame
 ) -> str | None:
     """Build ChimeraX `turn` command to rotate the protein to face the viewer."""
-    oriented = _compute_optimal_rotation(atoms, smr_pos, chain, ligand_atoms)
+    oriented = _compute_optimal_rotation(atoms, chain, smr_pos, ligand_atoms)
     if oriented is None:
         return None
     rotation, centroid = oriented
@@ -290,7 +291,7 @@ def _build_rotate_cmd(
 
 
 def _compute_optimal_rotation(
-    atoms: pl.DataFrame, smr_pos: set[int], chain: str, ligand_atoms: pl.DataFrame
+    atoms: pl.DataFrame, chain: str, smr_pos: set[int], ligand_atoms: pl.DataFrame
 ) -> tuple[Rotation, np.ndarray] | None:
     """Compute the rotation that turns the SMR and ligands (if any) to face the viewer (+Z).
 

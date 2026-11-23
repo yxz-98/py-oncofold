@@ -1,7 +1,9 @@
 """Visualize SMR and mutation distribution in 3D structure."""
 
 import copy
+import re
 import warnings
+from collections.abc import Iterable
 from typing import Any, Literal, get_args
 
 import polars as pl
@@ -34,6 +36,7 @@ COLOR_LIGAND = "red"
 MUT_PALETTE = ("Blues", "Purples")  # Out-of-SMR, In-SMR
 ENVELOPE_TRANSPARENCY = 90  # "envelope" mode protein domain color transparency
 MIN_RESIDUE_MATCHING = 1  # Ratio of chain residues matching UniProt at positions
+RESIDUE_RANGE = re.compile(r"(?:([^:]+):)?(\d+)(?:-(\d+))?")  # "[chain:]start[-end]"
 
 
 Mode = Literal["cartoon", "envelope", "cloud"]
@@ -43,16 +46,17 @@ def prot3d(
     mutation: Mutation,
     reference: Reference,
     gene: str,
+    loader: StructureLoader | None = None,
     mode: Mode = "envelope",
     color_domains: bool | list[Domain] = True,
     domain_palette: str = "hls",
     simplify_domains: bool = True,
     ligands: bool | list[str] = True,
     chain_colors: dict[str, str] | None = None,
-    extra_cmds: list[str] | None = None,
+    residue_colors: dict[str, tuple[Iterable[int | str], str]] | None = None,
     show_legend: bool = True,
     legend_kws: dict[str, Any] | None = None,
-    loader: StructureLoader | None = None,
+    extra_cmds: list[str] | None = None,
     ax: Axes | None = None,
 ) -> Axes:
     """Visualize protein structure with SMR highlighting and mutations.
@@ -88,6 +92,10 @@ def prot3d(
         gene: Hugo symbol or UniProt accession to plot.
             Must be in `reference`; missing accession and length are fetched
             from HGNC and UniProt.
+        loader: Loader for the structure in `reference.structs`.
+            `AlphaFoldLoader()` when `None` or not provided.
+            Set the chain on loader to override the default chain "A".
+            `AlphaFoldLoader` and `PDBeLoader` determine the chain automatically.
         mode: Rendering mode: "envelope" (default), "cartoon", or "cloud".
         color_domains: Whether and how to color the protein surface, or the
             "cloud" points, by domain. Used only in "envelope" and "cloud" modes.
@@ -117,15 +125,20 @@ def prot3d(
         chain_colors: Color additional chains with ChimeraX colors: `{chain: color}`.
             Drawn as a flat-colored ribbon alongside the protein's chain.
             None hides all other chains. Ignored in "cloud" mode.
-        extra_cmds: ChimeraX commands run after the plot's own, before the view is set.
-            The protein's chain is in model `#1`; chains in `chain_colors` are in model `#2`.
-            Ignored in "cloud" mode.
+        residue_colors: Residue colors to override with legend labels: `{label: (residues, color)}`.
+            Overrides the plot's own colors without affecting the representation.
+            Residues on chains not drawn are skipped.
+            A label also adds a legend entry if it is not empty.
+            Colors must be accepted by both ChimeraX and matplotlib, e.g. hex color codes.
+            Residues are given as UniProt positions:
+
+            | Position, as int or string: `{"label1": ([123, "456"], "#000000")}`
+            | Range: `{"label2": (["123-456", "789-1011"], "#000000")}`
+            | Either with a chain: `{"label3": (["A:123", "B:456-460"], "#000000")}`
+
         show_legend: If True, add a color legend.
         legend_kws: Keyword arguments passed to `matplotlib.offsetbox.AnchoredOffsetbox`.
-        loader: Loader for the structure in `reference.structs`.
-            `AlphaFoldLoader()` when `None` or not provided.
-            Set the chain on loader to override the default chain "A".
-            `AlphaFoldLoader` and `PDBeLoader` determine the chain automatically.
+        extra_cmds: ChimeraX commands run after the plot's own, before the view is set.
         ax: Existing Axes; if None, creates a 5x5 figure.
 
     Returns:
@@ -207,14 +220,21 @@ def prot3d(
     # Select ligands
     ligand_atoms = _select_ligands(structure.atoms, chain, ligands)
 
+    # Resolve `residue_colors` for drawn residues
+    drawn = {chain: residues & smr_pos if mode == "envelope" else residues}
+    if mode != "cloud":
+        drawn.update({c: _parse_residues(structure.atoms, c) for c in chain_colors})
+    drawn_residue_colors = _residue_colors(residue_colors or {}, chain, drawn)
+
     if mode == "cloud":
         return _cloud(
             structure,
             residues=residues,
             mut_ranks=mut_ranks,
-            ligand_atoms=ligand_atoms,
             domains=domains,
             domain_colors=domain_colors,
+            ligand_atoms=ligand_atoms,
+            residue_colors=drawn_residue_colors,
             smr_pos=smr_pos,
             show_legend=show_legend,
             legend_kws=legend_kws,
@@ -227,16 +247,30 @@ def prot3d(
         for acc, _name, start, end in domains
     ]
 
+    # Build additional residue color commands
+    residue_cmds = [
+        f"color #{1 if chain == structure.chain else 2}/{chain}:"
+        f"{','.join(map(str, sorted(pos)))} {color} target c"
+        for residues_by_chain, color in drawn_residue_colors.values()
+        for chain, pos in residues_by_chain.items()
+    ]
+
     # Build commands and render structure
     if mode == "envelope":
         cmds = _envelope_cmds(
-            chain, smr_regions, smr_pos, mut_ranks, domain_cmds, chain_colors, ligand_atoms
+            chain, smr_regions, smr_pos, mut_ranks, domain_cmds, ligand_atoms, chain_colors
         )
     else:
-        cmds = _cartoon_cmds(chain, smr_regions, smr_pos, mut_ranks, chain_colors, ligand_atoms)
-    cmds.extend(extra_cmds or [])
+        cmds = _cartoon_cmds(chain, smr_regions, smr_pos, mut_ranks, ligand_atoms, chain_colors)
+    cmds.extend(residue_cmds)  # Override residue colors
     ax = _render_structure(
-        structure, cmds, smr_pos, ligand_atoms, ax=ax, n_models=2 if chain_colors else 1
+        structure,
+        cmds,
+        smr_pos,
+        ligand_atoms,
+        n_models=2 if chain_colors else 1,
+        extra_cmds=extra_cmds or [],
+        ax=ax,
     )
 
     # Build legend groups
@@ -253,7 +287,7 @@ def prot3d(
         case "cartoon", False:
             legend_groups["Mutations"] = (COLOR_REST, out_palette)
     if show_legend:
-        _set_structure_legend(ax, legend_groups, **(legend_kws or {}))
+        _set_structure_legend(ax, drawn_residue_colors, legend_groups, **(legend_kws or {}))
 
     return ax
 
@@ -280,8 +314,8 @@ def _envelope_cmds(
     smr_pos: set[int],
     mut_ranks: dict[int, int],
     domain_cmds: list[str] | None,
-    chain_colors: dict[str, str],
     ligand_atoms: pl.DataFrame,
+    chain_colors: dict[str, str],
 ) -> list[str]:
     """Build ChimeraX commands of "envelope" mode in paint order: a later command wins.
 
@@ -302,8 +336,8 @@ def _cartoon_cmds(
     smr_regions: list[tuple[int, int]],
     smr_pos: set[int],
     mut_ranks: dict[int, int],
-    chain_colors: dict[str, str],
     ligand_atoms: pl.DataFrame,
+    chain_colors: dict[str, str],
 ) -> list[str]:
     """Build ChimeraX commands of "cartoon" mode in paint order: a later command wins.
 
@@ -395,6 +429,41 @@ def _ligand_cmds(ligand_atoms: pl.DataFrame | None) -> list[str]:
     return cmds
 
 
+def _residue_colors(
+    residue_colors: dict[str, tuple[Iterable[int | str], str]],
+    chain: str,
+    drawn: dict[str, set[int]],  # Residues by chain
+) -> dict[str, tuple[dict[str, set[int]], str]]:
+    """Resolve `residue_colors` to `{label: ({chain: drawn}, color)}`.
+
+    Residues without a chain are on `chain`.
+    """
+    resolved = {}
+    skipped = set()
+    for label, (residues, color) in residue_colors.items():
+        hits: dict[str, set[int]] = {}
+        for res_pos in residues:
+            match = RESIDUE_RANGE.fullmatch(str(res_pos).replace(" ", ""))
+            if match is None:
+                raise ValueError(f"Invalid residue {res_pos!r}.")
+            res_chain, start, end = match.groups()
+            res_chain = res_chain or chain
+            if res_chain not in drawn:
+                skipped.add(res_chain)
+                continue
+            nums = set(range(int(start), int(end or start) + 1)) & drawn[res_chain]
+            hits.setdefault(res_chain, set()).update(nums)
+        if hits := {c: nums for c, nums in hits.items() if nums}:
+            resolved[label] = (hits, color)
+
+    if skipped:
+        warnings.warn(
+            f"Skipping residue colors on chains not drawn: {sorted(skipped)}.", stacklevel=3
+        )
+
+    return resolved
+
+
 def _smr_ranges_to_str(smr_regions: list[tuple[int, int]]) -> str:
     """Create SMR regions string in ChimeraX range syntax, e.g. '1-5,10-10,12-14'.
 
@@ -413,11 +482,16 @@ def _mut_colors(palette: str) -> list[str]:
 
 def _set_structure_legend(
     ax: Axes,
+    residue_colors: dict[str, tuple[dict[str, set[int]], str]],
     groups: dict[str, tuple[str, str | None]],  # legend group title, (no_mut_color, mut_palette)
     **kwargs: Any,  # Pass to `_set_color_legend`
 ) -> None:
     """Add the color legend for the residue `groups` by inside or outside SMR."""
     legend_groups: dict[str, list[tuple[str, str]]] = {}
+    if any(residue_colors):
+        legend_groups[""] = [
+            (color, label) for label, (_, color) in residue_colors.items() if label
+        ]
     for title, (no_mut_color, palette) in groups.items():
         entries = [(no_mut_color, "No mutation")]
         if palette is not None:
@@ -429,6 +503,6 @@ def _set_structure_legend(
                     (mut_colors[MUT_TIERS - 1], "High count"),
                 ]
             )
-        legend_groups[title] = entries
+        legend_groups.setdefault(title, []).extend(entries)
 
     _set_color_legend(ax, legend_groups, **kwargs)

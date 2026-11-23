@@ -21,9 +21,10 @@ def _cloud(
     structure: Structure,
     residues: set[int],
     mut_ranks: dict[int, int],
-    ligand_atoms: pl.DataFrame,
     domains: list[Domain],
     domain_colors: dict[str, str],
+    ligand_atoms: pl.DataFrame,
+    residue_colors: dict[str, tuple[dict[str, set[int]], str]],
     smr_pos: set[int] | None = None,
     show_legend: bool = True,
     legend_kws: dict[str, Any] | None = None,
@@ -44,11 +45,17 @@ def _cloud(
         f"color #1/{chain}:{start}-{end}@CA {domain_colors[acc]}"
         for acc, _name, start, end in domains
     ]
+    residue_cmds = [
+        f"color #1/{chain}:{','.join(map(str, sorted(pos)))} {color} target a"
+        for residues_by_chain, color in residue_colors.values()
+        for chain, pos in residues_by_chain.items()
+    ]
 
     # Build commands and render structure
     cmds = _cloud_cmds(chain=chain, residues=residues, domain_cmds=domain_cmds, mut_ranks=mut_ranks)
+    cmds.extend(residue_cmds)  # Override residue colors
     ax = _render_structure(
-        structure, cmds, smr_pos or set(), ligand_atoms, ax=ax, pixel_size=PIXEL_SIZE
+        structure, cmds, smr_pos or set(), ligand_atoms, pixel_size=PIXEL_SIZE, ax=ax
     )
 
     # Scale legend marker to match ChimeraX pixel size
@@ -59,6 +66,10 @@ def _cloud(
 
     # Build legend groups
     legend_groups: dict[str, list[tuple[str, str] | tuple[str, str, float]]] = {}
+    if any(residue_colors):
+        legend_groups[""] = [
+            (color, label) for label, (_, color) in residue_colors.items() if label
+        ]
     if domains:
         names = {acc: name for acc, name, *_ in domains}
         legend_groups["Domain"] = [(domain_colors[acc], name) for acc, name in names.items()]
@@ -81,8 +92,8 @@ def _cloud(
 def _cloud_cmds(
     chain: str,
     residues: set[int],
-    domain_cmds: list[str] | None,
     mut_ranks: dict[int, int],
+    domain_cmds: list[str] | None,
 ) -> list[str]:
     """Build ChimeraX commands of "cloud" mode in paint order.
 
