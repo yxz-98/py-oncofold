@@ -1,8 +1,9 @@
 """Visualize protein structure as a 3D cloud of residues."""
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Sequence
 from typing import Any
 
+import numpy as np
 import polars as pl
 from matplotlib.axes import Axes
 
@@ -14,6 +15,7 @@ CLOUD_NO_MUT_RADIUS = 1.0
 CLOUD_MUT_RADIUS = (1.2, 2.8)  # Mutated CA sphere radius range scaled by `MUT_TIERS`
 
 CLOUD_NO_MUT_TRANSPARENCY = 30
+CLOUD_LEGEND_GRAY = "#cecece"
 PIXEL_SIZE = 0.02  # Angstroms per pixel
 
 
@@ -26,16 +28,21 @@ def _cloud(
     ligand_atoms: pl.DataFrame,
     residue_colors: dict[str, tuple[dict[str, set[int]], str]],
     smr_pos: set[int] | None = None,
+    label_residues: Collection[int] = (),
     show_legend: bool = True,
     legend_kws: dict[str, Any] | None = None,
+    extra_cmds: Sequence[str] = (),
     ax: Axes | None = None,
-) -> Axes:
+) -> tuple[Axes, dict[int, tuple[float, float]]]:
     """Visualize protein structure as one CA sphere per residue, colored by domain.
 
     Mutated residues are drawn solid, with sphere radius representing mutation tier.
     Non-mutated residues are drawn with transparency.
 
     See `prot3d` for more details.
+
+    Returns:
+        The Axes and pixel positions of each `label_residues` CA.
     """
     chain = structure.chain
     if not residues:
@@ -54,15 +61,28 @@ def _cloud(
     # Build commands and render structure
     cmds = _cloud_cmds(chain=chain, residues=residues, domain_cmds=domain_cmds, mut_ranks=mut_ranks)
     cmds.extend(residue_cmds)  # Override residue colors
-    ax = _render_structure(
-        structure, cmds, smr_pos or set(), ligand_atoms, pixel_size=PIXEL_SIZE, ax=ax
+
+    # Calculate pixel size needed
+    ca = structure.atoms.filter((pl.col("chain") == chain) & (pl.col("atom_name") == "CA"))
+    extent = np.ptp(ca.select("x", "y", "z").to_numpy(), axis=0) + 2 * CLOUD_MUT_RADIUS[1]
+    width = float(np.linalg.norm(extent)) / (0.95 * 0.98)
+    pixel_size = max(PIXEL_SIZE, width / 5000)
+    ax, probes = _render_structure(
+        structure,
+        cmds,
+        smr_pos or set(),
+        ligand_atoms,
+        pixel_size=pixel_size,
+        label_residues=label_residues,
+        extra_cmds=extra_cmds,
+        ax=ax,
     )
 
-    # Scale legend marker to match ChimeraX pixel size
+    # Scale legend swatch to match ChimeraX pixel size
     img_h, img_w = ax.images[-1].get_size()
     box = ax.get_window_extent()
     pt_per_px = min(box.width / img_w, box.height / img_h) * 72 / ax.figure.dpi
-    pt_per_angstrom = pt_per_px / PIXEL_SIZE
+    pt_per_angstrom = pt_per_px / pixel_size
 
     # Build legend groups
     legend_groups: dict[str, list[tuple[str, str] | tuple[str, str, float]]] = {}
@@ -75,7 +95,7 @@ def _cloud(
         legend_groups["Domain"] = [(domain_colors[acc], name) for acc, name in names.items()]
     if residues & mut_ranks.keys():
         legend_groups["Mutations"] = [
-            (COLOR_REST, label, radius * pt_per_angstrom)
+            (CLOUD_LEGEND_GRAY, label, radius * pt_per_angstrom)
             for label, radius in [
                 ("No mutation", CLOUD_NO_MUT_RADIUS),
                 ("Low count", _compute_mut_radius(1)),
@@ -84,9 +104,10 @@ def _cloud(
             ]
         ]
     if show_legend and legend_groups:
-        _set_color_legend(ax, legend_groups, **(legend_kws or {}))
+        below = {"loc": "upper center", "bbox_to_anchor": (0.5, 0)}
+        _set_color_legend(ax, legend_groups, horizontal=True, **(below | (legend_kws or {})))
 
-    return ax
+    return ax, probes
 
 
 def _cloud_cmds(

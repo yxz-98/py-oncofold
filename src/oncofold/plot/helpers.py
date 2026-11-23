@@ -3,7 +3,7 @@
 import colorsys
 import tempfile
 import warnings
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -13,11 +13,14 @@ import numpy as np
 import polars as pl
 import seaborn as sns
 from matplotlib.axes import Axes
+from matplotlib.colors import to_rgb
 from matplotlib.offsetbox import AnchoredOffsetbox, DrawingArea, HPacker, TextArea, VPacker
 from matplotlib.patches import Circle, Rectangle
+from scipy.spatial import KDTree
 from scipy.spatial.transform import Rotation
 
 from ..adapters import render_chimerax
+from ..adapters.chimerax import SAVE_CMD, SAVE_SIZE
 from ..adapters.interpro import Domain
 from ..core import Reference, Result, Structure
 from ..services.build import resolve_entries
@@ -34,6 +37,10 @@ COLOR_REST = "#b4b4b4"
 MUT_TIERS = 10  # Max mutation count tiers to show
 
 WATER = frozenset({"DOD", "HOH", "WAT"})
+
+# Label positioning markers
+MARKER_RADIUS = 0.5  # Angstroms
+MARKER_LEVELS = 8  # Color levels
 
 
 def _default_sig_col(result: Result) -> SigColType:
@@ -225,12 +232,16 @@ def _render_structure(
     ligand_atoms: pl.DataFrame,
     n_models: int = 1,
     pixel_size: float | None = None,
+    label_residues: Collection[int] = (),
     extra_cmds: Sequence[str] = (),
     ax: Axes | None = None,
-) -> Axes:
+) -> tuple[Axes, dict[int, tuple[float, float]]]:
     """Render ChimeraX commands and draw into Axes.
 
     Arguments are inherited from `prot3d` and `_cloud`; `ligand_atoms` from `_select_ligands`.
+
+    Returns:
+        The Axes and pixel positions of each `label_residues` CA.
     """
     orient_cmd = _build_rotate_cmd(structure.atoms, structure.chain, smr_pos, ligand_atoms)
     cmds = [*cmds, *([orient_cmd] if orient_cmd else []), *extra_cmds]
@@ -239,6 +250,32 @@ def _render_structure(
         tmp_struct = Path(tmp_dir) / f"oncofold.{structure.fmt}"
         tmp_struct.write_text(structure.struct)
         tmp_png = Path(tmp_dir) / "oncofold.png"
+        tmp_markers = Path(tmp_dir) / "oncofold_markers.png"
+
+        label_residues = sorted(label_residues)
+        if len(label_residues) > MARKER_LEVELS**3:
+            raise ValueError(f"Cannot label more than {MARKER_LEVELS**3} residues.")
+        marker_cmds = []
+        if label_residues:
+            spec = f"#1/{structure.chain}:{','.join(map(str, label_residues))}@CA"
+            size = SAVE_SIZE if pixel_size is None else f"pixelSize {pixel_size}"
+            marker_cmds = [
+                SAVE_CMD.format(out_path=tmp_png, size=size),  # The plot itself
+                "hide #* target acsp",
+                "transparency #* 0 target a",
+                "material ambientReflectivity 1",
+                "lighting flat ambientIntensity 1 ambientColor white",
+                "lighting depthCue false",
+                "graphics silhouettes false",
+                f"show {spec} atoms",
+                f"style {spec} sphere",
+                f"size {spec} atomRadius {MARKER_RADIUS}",
+                *(
+                    f"color #1/{structure.chain}:{res}@CA {_marker_color(i)} target a"
+                    for i, res in enumerate(label_residues)
+                ),
+            ]
+
         render_chimerax(
             [
                 "close session",
@@ -254,18 +291,45 @@ def _render_structure(
                 "view",
                 "zoom 0.98",
                 "view clip false",
+                *marker_cmds,
             ],
-            out=tmp_png,
+            out=tmp_markers if label_residues else tmp_png,
             pixel_size=pixel_size,
         )
-        img = _crop_chimerax_padding(mpimg.imread(tmp_png))
+        raw = mpimg.imread(tmp_png)
+        marks = mpimg.imread(tmp_markers) if label_residues else None
+    img, top, left = _crop_chimerax_padding(raw)
+
+    # Locate probe positions
+    probes: dict[int, tuple[float, float]] = {}
+    if marks is not None:
+        rows, cols = np.nonzero(marks[..., 3] == 1)
+        colors = [to_rgb(_marker_color(i)) for i in range(len(label_residues))]
+        _, nearest = KDTree(colors).query(
+            marks[rows, cols, :3], p=np.inf, distance_upper_bound=0.5 / MARKER_LEVELS
+        )
+        for i, res in enumerate(label_residues):
+            if (hit := nearest == i).any():
+                probes[res] = (
+                    float(np.median(cols[hit])) - left,
+                    float(np.median(rows[hit])) - top,
+                )
+        if hidden := [res for res in label_residues if res not in probes]:
+            warnings.warn(f"Skipping labels of residues not found: {hidden}.", stacklevel=3)
 
     if ax is None:
         _, ax = plt.subplots(figsize=(5, 5))
     ax.imshow(img)
     ax.set_axis_off()
 
-    return ax
+    return ax, probes
+
+
+def _marker_color(i: int) -> str:
+    """Convert a marker index to a hex color."""
+    step = 256 // MARKER_LEVELS
+    digits = (i // MARKER_LEVELS**2, i // MARKER_LEVELS % MARKER_LEVELS, i % MARKER_LEVELS)
+    return "#" + "".join(f"{d * step + step // 2:02x}" for d in digits)
 
 
 def _build_rotate_cmd(
@@ -329,26 +393,28 @@ def _compute_optimal_rotation(
     return Rotation.align_vectors([(0, 0, 1)], [view_dir])[0], centroid
 
 
-def _crop_chimerax_padding(img: np.ndarray) -> np.ndarray:
+def _crop_chimerax_padding(img: np.ndarray) -> tuple[np.ndarray, int, int]:
     """Crop transparent margins from a ChimeraX rendered plot.
 
     Remove all padding rows and columns with only transparent pixels.
+    Returns the cropped image and the row and column removed top and left of it.
     """
     drawn_alpha_mask = img[..., 3] > 0
 
     rows = np.flatnonzero(drawn_alpha_mask.any(axis=1))
     cols = np.flatnonzero(drawn_alpha_mask.any(axis=0))
     if rows.size == 0 or cols.size == 0:
-        return img
+        return img, 0, 0
 
     img = np.dstack([img[..., :3], drawn_alpha_mask])
 
-    return img[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1]
+    return img[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1], int(rows[0]), int(cols[0])
 
 
 def _set_color_legend(
     ax: Axes,
     groups: Mapping[str, Sequence[tuple[str, str] | tuple[str, str, float]]],
+    horizontal: bool = False,
     **kwargs: Any,  # Pass to AnchoredOffsetbox
 ) -> None:
     """Add color legends based on `groups`.
@@ -360,19 +426,29 @@ def _set_color_legend(
 
     rows: list[Artist] = []
     for title, entries in groups.items():
-        if title:
-            rows.append(TextArea(title, textprops={"fontsize": SIZE, "fontweight": "bold"}))
+        heads = (
+            [TextArea(title, textprops={"fontsize": SIZE, "fontweight": "bold"})] if title else []
+        )
+        cells: list[Artist] = []
         for color, label, *radius in entries:
             if radius:
-                marker = DrawingArea(2 * circle_r, 2 * circle_r)
-                marker.add_artist(
-                    Circle((circle_r, circle_r), radius[0], facecolor=color, edgecolor="none")
-                )
+                r = radius[0] if horizontal else circle_r
+                swatch = DrawingArea(2 * r, 2 * r)
+                swatch.add_artist(Circle((r, r), radius[0], facecolor=color, edgecolor="none"))
             else:
-                marker = DrawingArea(SIZE, SIZE)
-                marker.add_artist(Rectangle((0, 0), SIZE, SIZE, facecolor=color, edgecolor="none"))
+                swatch = DrawingArea(SIZE, SIZE)
+                swatch.add_artist(Rectangle((0, 0), SIZE, SIZE, facecolor=color, edgecolor="none"))
             text = TextArea(label, textprops={"fontsize": SIZE})
-            rows.append(HPacker(children=[marker, text], sep=0.8 * SIZE, align="center"))
+            if radius and horizontal:
+                cells.append(VPacker(children=[swatch, text], sep=0.3 * SIZE, align="center"))
+            else:
+                cells.append(HPacker(children=[swatch, text], sep=0.8 * SIZE, align="center"))
+
+        if horizontal:
+            align = "bottom" if any(len(e) == 3 for e in entries) else "center"
+            rows.append(HPacker(children=[*heads, *cells], sep=1.5 * SIZE, align=align))
+        else:
+            rows.extend([*heads, *cells])
 
     box_kws: dict[str, Any] = {
         "loc": "upper left",

@@ -37,6 +37,9 @@ MUT_PALETTE = ("Blues", "Purples")  # Out-of-SMR, In-SMR
 ENVELOPE_TRANSPARENCY = 90  # "envelope" mode protein domain color transparency
 MIN_RESIDUE_MATCHING = 1  # Ratio of chain residues matching UniProt at positions
 RESIDUE_RANGE = re.compile(r"(?:([^:]+):)?(\d+)(?:-(\d+))?")  # "[chain:]start[-end]"
+LABEL_FONTSIZE = 8
+LABEL_HEIGHT = 2.0  # Label height with its frame, in font sizes
+LABEL_MARGIN = 0.02  # Gap between the image and a label column, as fraction
 
 
 Mode = Literal["cartoon", "envelope", "cloud"]
@@ -54,6 +57,7 @@ def prot3d(
     ligands: bool | list[str] = True,
     chain_colors: dict[str, str] | None = None,
     residue_colors: dict[str, tuple[Iterable[int | str], str]] | None = None,
+    labels: dict[int, str] | None = None,
     show_legend: bool = True,
     legend_kws: dict[str, Any] | None = None,
     extra_cmds: list[str] | None = None,
@@ -136,6 +140,7 @@ def prot3d(
             | Range: `{"label2": (["123-456", "789-1011"], "#000000")}`
             | Either with a chain: `{"label3": (["A:123", "B:456-460"], "#000000")}`
 
+        labels: Labels by residue position: `{position: label}`.
         show_legend: If True, add a color legend.
         legend_kws: Keyword arguments passed to `matplotlib.offsetbox.AnchoredOffsetbox`.
         extra_cmds: ChimeraX commands run after the plot's own, before the view is set.
@@ -226,8 +231,14 @@ def prot3d(
         drawn.update({c: _parse_residues(structure.atoms, c) for c in chain_colors})
     drawn_residue_colors = _residue_colors(residue_colors or {}, chain, drawn)
 
+    # Resolve labels
+    labels = labels or {}
+    label_residues = set(labels) & residues
+    if missing := sorted(set(labels) - residues):
+        warnings.warn(f"Skipping labels of residues not drawn: {chain!r}: {missing}.", stacklevel=2)
+
     if mode == "cloud":
-        return _cloud(
+        ax, probes = _cloud(
             structure,
             residues=residues,
             mut_ranks=mut_ranks,
@@ -236,10 +247,14 @@ def prot3d(
             ligand_atoms=ligand_atoms,
             residue_colors=drawn_residue_colors,
             smr_pos=smr_pos,
+            label_residues=label_residues,
             show_legend=show_legend,
             legend_kws=legend_kws,
+            extra_cmds=extra_cmds or [],
             ax=ax,
         )
+        _draw_labels(ax, probes, labels)
+        return ax
 
     # Build domain commands
     domain_cmds = [
@@ -263,12 +278,13 @@ def prot3d(
     else:
         cmds = _cartoon_cmds(chain, smr_regions, smr_pos, mut_ranks, ligand_atoms, chain_colors)
     cmds.extend(residue_cmds)  # Override residue colors
-    ax = _render_structure(
+    ax, probes = _render_structure(
         structure,
         cmds,
         smr_pos,
         ligand_atoms,
         n_models=2 if chain_colors else 1,
+        label_residues=label_residues,
         extra_cmds=extra_cmds or [],
         ax=ax,
     )
@@ -288,6 +304,7 @@ def prot3d(
             legend_groups["Mutations"] = (COLOR_REST, out_palette)
     if show_legend:
         _set_structure_legend(ax, drawn_residue_colors, legend_groups, **(legend_kws or {}))
+    _draw_labels(ax, probes, labels)
 
     return ax
 
@@ -478,6 +495,67 @@ def _smr_ranges_to_str(smr_regions: list[tuple[int, int]]) -> str:
 def _mut_colors(palette: str) -> list[str]:
     """Hex colors of `MUT_TIERS` mutation tiers, without the ten lightest shades."""
     return sns.color_palette(palette, MUT_TIERS + 10).as_hex()[10:]
+
+
+def _draw_labels(ax: Axes, probes: dict[int, tuple[float, float]], labels: dict[int, str]) -> None:
+    """Draw label tags for residues.
+
+    The label text will be positioned on the same side as the probe.
+    """
+    # Label spacing
+    height, width = ax.images[-1].get_size()
+    ax.apply_aspect()
+    (_, y0), (_, y1) = ax.transData.transform([(0, 0), (0, 1)])
+    gap = LABEL_HEIGHT * LABEL_FONTSIZE * ax.figure.dpi / 72 / abs(y1 - y0)
+
+    # Avoid legends
+    legends = [
+        ax.transData.inverted().transform(artist.get_window_extent().get_points())
+        for artist in (*ax.artists, ax.get_legend())
+        if artist is not None
+    ]
+
+    for on_left in (True, False):
+        # Stack labels per side
+        x = -LABEL_MARGIN * width if on_left else (1 + LABEL_MARGIN) * width
+        blocked = sorted(
+            (box[:, 1].min() - gap / 2, box[:, 1].max() + gap / 2)
+            for box in legends
+            if (box[:, 0].min() < x if on_left else box[:, 0].max() > x)
+        )
+        side = sorted(
+            (probes[res][1], res)
+            for res in labels
+            if res in probes and (probes[res][0] < width / 2) == on_left
+        )
+        ys = [y for y, _ in side]
+        for i in range(len(ys)):
+            if i:
+                ys[i] = max(ys[i], ys[i - 1] + gap)
+            for top, bottom in blocked:
+                if top < ys[i] < bottom:
+                    ys[i] = bottom
+        for i in reversed(range(len(ys))):
+            ys[i] = min(ys[i], ys[i + 1] - gap if i + 1 < len(ys) else height - gap / 2)
+
+        # Draw labels
+        for (_, res), y in zip(side, ys, strict=True):
+            ax.annotate(
+                labels[res],
+                xy=probes[res],
+                xytext=(x, y),
+                fontsize=LABEL_FONTSIZE,
+                ha="right" if on_left else "left",
+                va="center",
+                bbox={"boxstyle": "round,pad=0.3", "fc": "white", "ec": "black", "lw": 0.9},
+                arrowprops={
+                    "arrowstyle": "-",
+                    "linestyle": (0, (4, 3)),
+                    "lw": 0.9,
+                    "shrinkA": 0,
+                    "shrinkB": 0,
+                },
+            )
 
 
 def _set_structure_legend(
