@@ -10,7 +10,6 @@ from .maf import MAFLoader
 from .mmcif import MMCIFLoader
 from .pdb import PDBLoader
 from .pdbe import PDBeLoader
-from .structure import load_structure, parse_structure
 from .uniprot import fetch_gene_name, fetch_protein_length, fetch_protein_sequence
 
 __all__ = [
@@ -26,8 +25,6 @@ __all__ = [
     "fetch_protein_length",
     "fetch_protein_sequence",
     "fetch_uniprot_accession",
-    "load_structure",
-    "parse_structure",
     "render_chimerax",
     "send_chimerax_cmds",
 ]

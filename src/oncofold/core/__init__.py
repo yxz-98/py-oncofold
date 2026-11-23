@@ -1,5 +1,6 @@
 """OncoFold core models and calculations."""
 
+from .annotation import annotate
 from .models import (
     CompareResult,
     EnrichResult,
@@ -19,6 +20,7 @@ __all__ = [
     "Reference",
     "Result",
     "Structure",
+    "annotate",
     "compare_stats",
     "enrich_stats",
 ]

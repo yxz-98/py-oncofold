@@ -232,7 +232,7 @@ class Structure(BioStructure):
     """
 
     def __init__(self, id: str, struct: str, chain: str, fmt: str) -> None:
-        """Initialize an empty structure with `id`; `adapters.parse_structure` fills it."""
+        """Initialize an empty structure with `id`; the structure loaders fill it."""
         super().__init__(id)
 
         self.struct = struct

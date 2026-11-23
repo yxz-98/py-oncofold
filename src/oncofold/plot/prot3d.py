@@ -51,7 +51,7 @@ def prot3d(
     gene: str,
     loader: StructureLoader | None = None,
     mode: Mode = "envelope",
-    color_domains: bool | list[Domain] = True,
+    domains: bool | list[Domain] = True,
     domain_palette: str = "hls",
     simplify_domains: bool = True,
     ligands: bool | list[str] = True,
@@ -101,7 +101,7 @@ def prot3d(
             Set the chain on loader to override the default chain "A".
             `AlphaFoldLoader` and `PDBeLoader` determine the chain automatically.
         mode: Rendering mode: "envelope" (default), "cartoon", or "cloud".
-        color_domains: Whether and how to color the protein surface, or the
+        domains: Whether and how to color the protein surface, or the
             "cloud" points, by domain. Used only in "envelope" and "cloud" modes.
 
             | `True`: fetch the domains from InterPro.
@@ -211,16 +211,16 @@ def prot3d(
         mode = "cartoon"
 
     # Build domains and domain colors
-    domains = []
-    if mode in ("envelope", "cloud") and color_domains:
-        domains = (
-            color_domains
-            if isinstance(color_domains, list)
+    domain_list: list[Domain] = []
+    if mode in ("envelope", "cloud") and domains:
+        domain_list = (
+            domains
+            if isinstance(domains, list)
             else fetch_interpro(uniprot, simplify_domains) or []
         )
-        domains = _pack_domain_into_rows(domains, domain_stacking_n=1)
-        domains = domains[0][1] if domains else []
-    domain_colors = _domain_colors({acc for acc, *_ in domains}, domain_palette)
+        domain_rows = _pack_domain_into_rows(domain_list, domain_stacking_n=1)
+        domain_list = domain_rows[0][1] if domain_rows else []
+    domain_colors = _domain_colors({acc for acc, *_ in domain_list}, domain_palette)
 
     # Select ligands
     ligand_atoms = _select_ligands(structure.atoms, chain, ligands)
@@ -242,7 +242,7 @@ def prot3d(
             structure,
             residues=residues,
             mut_ranks=mut_ranks,
-            domains=domains,
+            domains=domain_list,
             domain_colors=domain_colors,
             ligand_atoms=ligand_atoms,
             residue_colors=drawn_residue_colors,
@@ -259,7 +259,7 @@ def prot3d(
     # Build domain commands
     domain_cmds = [
         f"color #1/{chain}:{start}-{end} {to_hex(sns.saturate(domain_colors[acc]))} target s"
-        for acc, _name, start, end in domains
+        for acc, _name, start, end in domain_list
     ]
 
     # Build additional residue color commands

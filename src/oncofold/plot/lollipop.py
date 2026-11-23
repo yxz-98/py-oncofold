@@ -13,6 +13,7 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 from mpl_toolkits.axes_grid1.axes_size import Fixed
 
 from ..adapters import fetch_interpro
+from ..adapters.interpro import Domain
 from ..core import Mutation, Reference
 from ..core.annotation import annotate
 from .chord import MIN_CHORD_CONTACT_DIST, _contact_pairs, _draw_chord_lines
@@ -27,7 +28,7 @@ def lollipop(
     mutation: Mutation,
     reference: Reference,
     gene: str,
-    show_domains: bool = True,
+    domains: bool | list[Domain] = True,
     show_domain_ids: bool = False,
     domain_stacking_n: int = 1,
     domain_palette: str = "hls",
@@ -53,7 +54,12 @@ def lollipop(
         gene: Hugo symbol or UniProt accession to plot.
             Must be in `reference`; missing accession and length are fetched
             from HGNC and UniProt.
-        show_domains: When True, fetch and render InterPro domain tracks.
+        domains: Whether and which domains to draw as tracks below the sticks.
+
+            | `True`: fetch the domains from InterPro.
+            | `False`: no domains are drawn.
+            | List of `(accession, name, start, end)` as `tuple[str, str, int, int]`:
+              draw the provided domains.
         show_domain_ids: Whether to show domain IDs. False shows only the domain name.
         domain_stacking_n: Maximum number of domain rows.
         domain_palette: Color palette for domains accepted by `seaborn.color_palette`.
@@ -102,9 +108,9 @@ def lollipop(
     if length is None:
         length = cast(int, mutation_df["aa_pos"].max())
 
-    domains = (
-        fetch_interpro(uniprot, simplify_domains) or []
-        if show_domains and domain_stacking_n >= 1
+    domain_list = (
+        (domains if isinstance(domains, list) else fetch_interpro(uniprot, simplify_domains) or [])
+        if domains and domain_stacking_n >= 1
         else []
     )
     highlights = (
@@ -126,7 +132,7 @@ def lollipop(
     if ax is None:
         _, ax = plt.subplots(figsize=(10, 3.2))
 
-    packed_domains = _pack_domain_into_rows(domains, domain_stacking_n)
+    packed_domains = _pack_domain_into_rows(domain_list, domain_stacking_n)
     _draw_panel(
         mutation_df=mutation_df,
         highlights=highlights,
@@ -134,7 +140,7 @@ def lollipop(
         protein_len=length,
         domains=packed_domains,
         var_col=var_col,
-        show_domains=show_domains if packed_domains else False,
+        show_domains=bool(packed_domains),
         show_domain_ids=show_domain_ids,
         domain_palette=domain_palette,
         var_palette=var_palette,

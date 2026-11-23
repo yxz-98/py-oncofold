@@ -14,11 +14,11 @@ INTERPRO_API = "https://www.ebi.ac.uk/interpro/api"
 @skip_on_error
 @cache
 @retry()
-def fetch_interpro(uniprot_id: str, short_name: bool = True) -> list[Domain]:
+def fetch_interpro(uniprot: str, short_name: bool = True) -> list[Domain]:
     """Fetch curated InterPro domains.
 
     Args:
-        uniprot_id: UniProt ID used to fetch InterPro domains.
+        uniprot: UniProt accession used to fetch InterPro domains.
         short_name: If True, name domains by their InterPro short name;
             Fall back to full name if not available.
 
@@ -27,7 +27,7 @@ def fetch_interpro(uniprot_id: str, short_name: bool = True) -> list[Domain]:
         inclusive protein coordinates. Empty list if no domain entries are found
         for the protein; `None` if the request fails.
     """
-    url_path = f"entry/interpro/protein/uniprot/{uniprot_id}"
+    url_path = f"entry/interpro/protein/uniprot/{uniprot}"
     query = "type=domain&page_size=200&extra_fields=short_name"
     url = f"{INTERPRO_API}/{url_path}?{query}"
 

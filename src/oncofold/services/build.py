@@ -7,7 +7,8 @@ from pathlib import Path
 
 import polars as pl
 
-from ..adapters import fetch_gene_name, fetch_protein_length, fetch_uniprot_accession
+from ..adapters.hgnc import fetch_uniprot_accession
+from ..adapters.uniprot import fetch_gene_name, fetch_protein_length
 from ..core import Mutation, Reference
 from .loaders import MutationLoader, MutationTIn, ReferenceLoader, ReferenceTIn
 
