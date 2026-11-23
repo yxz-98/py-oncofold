@@ -125,6 +125,8 @@ def lollipop(
     gene: str,
     *,
     atlas: Path | None = None,
+    show_chords: bool = True,
+    chord_all_positions: bool = False,
     out: Path = Path("lollipop.png"),
 ) -> None:
     """Lollipop plot with SMRs and domains for one gene.
@@ -133,12 +135,17 @@ def lollipop(
         maf: MAF file of the cohort.
         gene: Hugo symbol or UniProt accession to plot.
         atlas: Atlas file. None loads the default atlas.
+        show_chords: Whether to show chords connecting positions in contact in 3D space.
+        chord_all_positions: Whether to connect all residue positions in contact.
+            False connects only mutated positions.
         out: PNG file to write.
     """
     plot.lollipop(
         build_mutation(MAFLoader(), maf),
         build_reference(AtlasLoader(), atlas),
         gene,
+        show_chords=show_chords,
+        chord_all_positions=chord_all_positions,
     )
     _save_figure(out)
 

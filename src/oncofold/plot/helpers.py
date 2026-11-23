@@ -150,6 +150,20 @@ def _domain_colors(accessions: Iterable[str], palette: str = "hls") -> dict[str,
     return dict(zip(accs, sns.color_palette([clean[i] for i in picks]).as_hex(), strict=True))
 
 
+def _domain_rgb(
+    pos: int, domains: Sequence[Domain], domain_colors: Mapping[str, str]
+) -> np.ndarray:
+    """Get the RGB color of the first domain in `domains` that holds residue at a position.
+
+    Returns gray if none.
+    """
+    color = next(
+        (domain_colors[acc] for acc, _, start, end in domains if start <= pos <= end), COLOR_REST
+    )
+
+    return np.array(to_rgb(color))
+
+
 def _rank_muts_per_pos(maf: pl.DataFrame, mut_tiers: int) -> dict[int, int]:
     """Bin mutated positions into `mut_tiers` tiers by mutation counts, ranked across the gene.
 

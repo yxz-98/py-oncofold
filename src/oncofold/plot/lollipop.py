@@ -15,6 +15,7 @@ from mpl_toolkits.axes_grid1.axes_size import Fixed
 from ..adapters import fetch_interpro
 from ..core import Mutation, Reference
 from ..core.annotation import annotate
+from .chord import MIN_CHORD_CONTACT_DIST, _contact_pairs, _draw_chord_lines
 from .helpers import DomainRow, _domain_colors, _pack_domain_into_rows, _resolve_gene_entries
 
 # Constants
@@ -34,12 +35,17 @@ def lollipop(
     var_col: str | None = None,
     var_palette: str = "tab20",
     show_legend: bool = True,
+    show_chords: bool = True,
+    chord_contact_cutoff: float | None = 4.0,
+    chord_min_separation: int = MIN_CHORD_CONTACT_DIST,
+    chord_all_positions: bool = False,
     ax: Axes | None = None,
 ) -> Axes:
     """Lollipop plot with SMRs and domains for one gene in a given cohort.
 
     SMR bands are shaded; domains are annotated on the track. Mutations are colored
-    by `var_col`. Only SNVs are shown.
+    by `var_col`. With `show_chords`, chords above the sticks connect positions that
+    are in contact in the AlphaFold model. Only SNVs are shown.
 
     Args:
         mutation: `Mutation` object to plot.
@@ -56,6 +62,15 @@ def lollipop(
         var_col: Column in `mutation.frame` to color mutations by. `None` for no coloring.
         var_palette: Color palette for `var_col` values accepted by `seaborn.color_palette`.
         show_legend: Whether to show a legend for `var_col`.
+        show_chords: Whether to show chords connecting positions in contact in 3D space.
+        chord_contact_cutoff: Distance in angstroms used to consider two positions in contact.
+        chord_min_separation: Fewest number of residues apart in sequence before a chord is drawn.
+            According to CASP15, residues less than 6 residues apart are generally in contact
+            associated with secondary structure:
+            See https://predictioncenter.org/casp15/doc/rr_help.html
+            Chords connect only positions at least 6 residues apart by default.
+        chord_all_positions: Whether to connect all residue positions in contact.
+            `False` connects only mutated positions.
         ax: Existing Axes; if None, creates a 10x3.2 figure.
 
     Returns:
@@ -97,6 +112,16 @@ def lollipop(
         if gene_reference.props is None
         else gene_reference.span().collect(engine="streaming").filter(pl.col("uniprot") == uniprot)
     )
+    contacts = (
+        []
+        if not show_chords or chord_contact_cutoff is None
+        else _contact_pairs(
+            uniprot,
+            range(1, length + 1) if chord_all_positions else mutation_df["aa_pos"].drop_nulls(),
+            chord_contact_cutoff,
+            chord_min_separation,
+        )
+    )
 
     if ax is None:
         _, ax = plt.subplots(figsize=(10, 3.2))
@@ -105,6 +130,7 @@ def lollipop(
     _draw_panel(
         mutation_df=mutation_df,
         highlights=highlights,
+        contacts=contacts,
         protein_len=length,
         domains=packed_domains,
         var_col=var_col,
@@ -124,6 +150,7 @@ def _draw_panel(
     domains: list[DomainRow],
     mutation_df: pl.DataFrame,
     highlights: pl.DataFrame | None,
+    contacts: list[tuple[int, int]],
     protein_len: int,
     var_col: str | None,
     show_domains: bool,
@@ -138,16 +165,19 @@ def _draw_panel(
 
     Inherits the parameters from `lollipop()`.
     """
-    accessions = {d[0] for _, row_domains in domains for d in row_domains}
+    all_domains = [d for _, row_domains in domains for d in row_domains]
+    accessions = {d[0] for d in all_domains}
     domain_color_map = _domain_colors(accessions, domain_palette)
 
     # Domain track logic
     domain_ax = None
+    divider = None
     n_rows = len(domains)
     if show_domains and domains:
         # Each row is ~3 label lines tall
         row_in = 3 * DOMAIN_TEXT_PT / 72  # 72 pt/in
-        domain_ax = make_axes_locatable(panel_ax).append_axes(
+        divider = make_axes_locatable(panel_ax)
+        domain_ax = divider.append_axes(
             "bottom", size=Fixed(row_in * n_rows), pad=0.05, sharex=panel_ax
         )
 
@@ -255,6 +285,16 @@ def _draw_panel(
 
         ylim = max(1, int(cast(int, counts["n"].max())))
 
+    # Contact chords above sticks
+    chord_ax = None
+    if contacts:
+        chord_ax = (divider or make_axes_locatable(panel_ax)).append_axes(
+            "top", size=Fixed(0.6), pad=0.05, sharex=panel_ax
+        )
+        chord_ax.set_ylim(0, 1)
+        chord_ax.set_axis_off()
+        chord_ax.add_collection(_draw_chord_lines(contacts, all_domains, domain_color_map))
+
     # Styling
     panel_ax.set_xlim(1, protein_len + 1)
     if ylim >= 20:
@@ -266,7 +306,7 @@ def _draw_panel(
         panel_ax.set_ylim(0, ylim * 1.2 + 0.5)
         panel_ax.yaxis.set_major_locator(MaxNLocator(integer=True))
 
-    panel_ax.set_title(title)
+    (chord_ax if chord_ax is not None else panel_ax).set_title(title)
     panel_ax.spines[["top", "right"]].set_visible(False)
 
     if domain_ax is not None:
