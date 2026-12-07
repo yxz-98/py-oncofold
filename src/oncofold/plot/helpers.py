@@ -248,6 +248,7 @@ def _render_structure(
     pixel_size: float | None = None,
     label_residues: Collection[int] = (),
     extra_cmds: Sequence[str] = (),
+    post_view_cmds: Sequence[str] = (),
     ax: Axes | None = None,
 ) -> tuple[Axes, dict[int, tuple[float, float]]]:
     """Render ChimeraX commands and draw into Axes.
@@ -305,6 +306,7 @@ def _render_structure(
                 "view",
                 "zoom 0.98",
                 "view clip false",
+                *post_view_cmds,
                 *marker_cmds,
             ],
             out=tmp_markers if label_residues else tmp_png,

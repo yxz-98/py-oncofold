@@ -32,6 +32,7 @@ def _cloud(
     show_legend: bool = True,
     legend_kws: dict[str, Any] | None = None,
     extra_cmds: Sequence[str] = (),
+    post_view_cmds: Sequence[str] = (),
     ax: Axes | None = None,
 ) -> tuple[Axes, dict[int, tuple[float, float]]]:
     """Visualize protein structure as one CA sphere per residue, colored by domain.
@@ -75,6 +76,7 @@ def _cloud(
         pixel_size=pixel_size,
         label_residues=label_residues,
         extra_cmds=extra_cmds,
+        post_view_cmds=post_view_cmds,
         ax=ax,
     )
 

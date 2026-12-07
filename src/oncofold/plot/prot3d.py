@@ -61,6 +61,7 @@ def prot3d(
     show_legend: bool = True,
     legend_kws: dict[str, Any] | None = None,
     extra_cmds: list[str] | None = None,
+    post_view_cmds: list[str] | None = None,
     ax: Axes | None = None,
 ) -> Axes:
     """Visualize protein structure with SMR highlighting and mutations.
@@ -144,6 +145,7 @@ def prot3d(
         show_legend: If True, add a color legend.
         legend_kws: Keyword arguments passed to `matplotlib.offsetbox.AnchoredOffsetbox`.
         extra_cmds: ChimeraX commands run after the plot's own, before the view is set.
+        post_view_cmds: ChimeraX commands run after the view is set, e.g. to zoom in.
         ax: Existing Axes; if None, creates a 5x5 figure.
 
     Returns:
@@ -251,6 +253,7 @@ def prot3d(
             show_legend=show_legend,
             legend_kws=legend_kws,
             extra_cmds=extra_cmds or [],
+            post_view_cmds=post_view_cmds or [],
             ax=ax,
         )
         _draw_labels(ax, probes, labels)
@@ -286,6 +289,7 @@ def prot3d(
         n_models=2 if chain_colors else 1,
         label_residues=label_residues,
         extra_cmds=extra_cmds or [],
+        post_view_cmds=post_view_cmds or [],
         ax=ax,
     )
 
