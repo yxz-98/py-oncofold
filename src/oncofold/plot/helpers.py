@@ -20,7 +20,7 @@ from scipy.spatial import KDTree
 from scipy.spatial.transform import Rotation
 
 from ..adapters import render_chimerax
-from ..adapters.chimerax import SAVE_CMD, SAVE_SIZE
+from ..adapters.chimerax import SAVE_CMDS, SAVE_SIZE
 from ..adapters.interpro import Domain
 from ..core import Reference, Result, Structure
 from ..services.build import resolve_entries
@@ -275,7 +275,7 @@ def _render_structure(
             spec = f"#1/{structure.chain}:{','.join(map(str, label_residues))}@CA"
             size = SAVE_SIZE if pixel_size is None else f"pixelSize {pixel_size}"
             marker_cmds = [
-                SAVE_CMD.format(out_path=tmp_png, size=size),  # The plot itself
+                SAVE_CMDS.format(out_path=tmp_png, size=size),  # The plot itself
                 "hide #* target acsp",
                 "transparency #* 0 target a",
                 "material ambientReflectivity 1",
@@ -294,6 +294,9 @@ def _render_structure(
         render_chimerax(
             [
                 "close session",
+                "camera mono",
+                "lighting default",
+                "material default",
                 *[f'open "{tmp_struct}" maxModels 1'] * n_models,
                 "set bgColor white",
                 "graphics silhouettes true width 1 depthJump 0.1",

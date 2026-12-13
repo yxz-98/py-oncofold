@@ -1,14 +1,19 @@
 """ChimeraX adapters."""
 
+import atexit
 import json
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import suppress
 from functools import cache
 from pathlib import Path
+from typing import IO
 from urllib.parse import quote
 from urllib.request import urlopen
 from warnings import warn
@@ -23,17 +28,26 @@ LICENSE_MSG = (
     "Install ChimeraX separately and use it under its own license.\n"
 )
 
+KEEP_CHIMERAX_OPEN = False  # Keep ChimeraX open between renders; this is faster
+_open_port: int | None = None  # ChimeraX REST port kept open
+
+
+# ChimeraX app and versions
+OFFSCREEN_CAMERA_VERSION = (1, 13)  # Linux only for `camera` command to work offscreen
 
 CHIMERAX_MACOS_BUNDLE = "edu.ucsf.cgl.ChimeraX"
 CHIMERAX_LINUX_EXECUTABLE = ["chimerax", "ChimeraX", "chimerax-daily"]
 CHIMERAX_WINDOWS_EXECUTABLE = ["chimerax.exe", "ChimeraX.exe"]
 
-# ChimeraX versions
-OFFSCREEN_CAMERA_VERSION = (1, 13)  # Linux only for `camera` command to work offscreen
 
-
-SAVE_CMD = 'set bgColor white; save "{out_path}" {size} supersample 3 transparentBackground true'
+# ChimeraX commands
 SAVE_SIZE = "width 5000 height 5000"
+SAVE_CMDS = 'set bgColor white; save "{out_path}" {size} supersample 3 transparentBackground true'
+HIDE_PANELS_CMDS = [  # Hide UI panels allow larger window size for smaller screens
+    "ui tool hide Toolbar",
+    'ui tool hide "Command Line Interface"',
+    "ui statusbar false",
+]
 
 
 def render_structure(
@@ -115,7 +129,7 @@ def render_structure(
     argv = [binary]
 
     # Headless mode arguments
-    offscreen = headless and sys.platform == "linux" and not interactive
+    offscreen = headless and sys.platform == "linux" and not interactive and not KEEP_CHIMERAX_OPEN
     camera = any(c.startswith("camera") for c in cmds)
     if offscreen and camera and _version(binary) < OFFSCREEN_CAMERA_VERSION:
         warn(
@@ -128,7 +142,7 @@ def render_structure(
     argv += headless_args
 
     # ChimeraX commands
-    full_cmds = list(cmds)
+    full_cmds = [*([] if interactive or offscreen else HIDE_PANELS_CMDS), *cmds]
     if interactive:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
@@ -141,13 +155,36 @@ def render_structure(
     if (out_path := (Path(out) if isinstance(out, str) else out)) is not None and not interactive:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         size = SAVE_SIZE if pixel_size is None else f"pixelSize {pixel_size}"
-        full_cmds.append(SAVE_CMD.format(out_path=out_path, size=size))
+        full_cmds.append(SAVE_CMDS.format(out_path=out_path, size=size))
     for c in full_cmds:
         argv.extend(["--cmd", c])
 
     # Run ChimeraX
     if interactive:
-        subprocess.Popen(argv, start_new_session=True, creationflags=win_flags)
+        with tempfile.TemporaryFile() as log:  # ChimeraX output only shown if it fails to start
+            proc = subprocess.Popen(
+                argv,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                creationflags=win_flags,
+            )
+            if KEEP_CHIMERAX_OPEN:
+                _close_on_exit(port, proc)
+            _wait_for_chimerax(proc, port, log)
+    elif KEEP_CHIMERAX_OPEN:
+        global _open_port
+        if _open_port is None:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            render_structure([], Path(binary), interactive=True, port=port)
+            _open_port = port
+        try:
+            send_cmds(full_cmds, port=_open_port, wait=0, retry=0, close=False)
+        except Exception:
+            _open_port = None  # `send_cmds` closed ChimeraX
+            raise
     else:
         result = subprocess.run(argv, capture_output=True, text=True, timeout=180)
         if result.returncode != 0:
@@ -155,10 +192,44 @@ def render_structure(
                 f"Failed to run ChimeraX (exit={result.returncode}).\n"
                 f"stderr:\n{result.stderr.strip()}"
             )
-        if out_path is not None and not out_path.exists():
-            raise RuntimeError(f"Failed to save structure screenshot to {out_path}.")
+    if out_path is not None and not interactive and not out_path.exists():
+        raise RuntimeError(f"Failed to save structure screenshot to {out_path}.")
 
     return out_path
+
+
+def _close_on_exit(port: int, proc: subprocess.Popen[bytes]) -> None:
+    """Close ChimeraX `proc` when Python exits, also on SIGTERM and SIGHUP."""
+    atexit.register(_exit_chimerax, port, proc)
+    for name in ("SIGTERM", "SIGHUP"):  # Windows has no SIGHUP
+        sig = getattr(signal, name, None)
+        if sig is not None and signal.getsignal(sig) == signal.SIG_DFL:
+            with suppress(ValueError):
+                signal.signal(sig, lambda signum, _: sys.exit(128 + signum))
+
+
+def _wait_for_chimerax(proc: subprocess.Popen[bytes], port: int, log: IO[bytes]) -> None:
+    """Wait up to 30s for ChimeraX `proc` to start and answer on `port`."""
+    max_wait = time.monotonic() + 30
+    while proc.poll() is None and time.monotonic() < max_wait:
+        with suppress(OSError), socket.create_connection(("127.0.0.1", port), 1):
+            return
+        time.sleep(0.5)
+    proc.terminate()
+    log.seek(0)
+    tail = log.read().decode(errors="replace").strip().splitlines()[-20:]
+    raise RuntimeError(f"ChimeraX did not start (exit={proc.poll()}).\n" + "\n".join(tail))
+
+
+def _exit_chimerax(port: int, proc: subprocess.Popen[bytes]) -> None:
+    """Close ChimeraX `proc` over REST on `port` or terminate if it still runs."""
+    if proc.poll() is not None:
+        return
+    try:
+        with urlopen(f"http://127.0.0.1:{port}/run?command=exit", timeout=10):
+            pass
+    except OSError:
+        proc.terminate()
 
 
 def send_cmds(
@@ -190,7 +261,7 @@ def send_cmds(
     full_cmds = list(cmds)
     if (out_path := (Path(out) if isinstance(out, str) else out)) is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        full_cmds.append(SAVE_CMD.format(out_path=out_path, size=SAVE_SIZE))
+        full_cmds.append(SAVE_CMDS.format(out_path=out_path, size=SAVE_SIZE))
 
     for i in range(retry + 1):
         try:
