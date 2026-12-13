@@ -228,7 +228,7 @@ class Structure(BioStructure):
 
             Column names and types follow `core.schemas.ATOMS_SCHEMA`.
 
-        fmt: Format of the structure file in `struct` use by ChimeraX.
+        fmt: Format of the structure file in `struct` used by ChimeraX.
     """
 
     def __init__(self, id: str, struct: str, chain: str, fmt: str) -> None:

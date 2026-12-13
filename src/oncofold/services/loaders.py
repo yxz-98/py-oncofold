@@ -74,7 +74,7 @@ class StructureLoader(Loader[StructureTIn, Structure]):
     Attributes:
         chain: Chain that holds the protein. Default is "A".
         uniprot: UniProt accession of the protein to plot.
-            `plot.prot3d()` set this automatically to have `PDBeLoader` find the chain.
+            `plot.prot3d()` sets this automatically to have `PDBeLoader` find the chain.
     """
 
     chain: str = "A"

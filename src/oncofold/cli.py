@@ -24,7 +24,7 @@ def enrich(
     genes: list[str] | None = None,
     out: Path = Path("enrich.csv"),
 ) -> None:
-    """Test whether a cohort's mutations are enriched in each protein's SMR.
+    """Test whether a cohort's mutations are enriched in each protein's highlighted regions.
 
     Args:
         maf: MAF file of the cohort.
@@ -50,7 +50,7 @@ def compare(
     sample_col: str = "Tumor_Sample_Barcode",
     out: Path = Path("compare.csv"),
 ) -> None:
-    """Compare two cohorts' SMR mutation rates per protein.
+    """Compare two cohorts' mutation rates in highlighted regions per protein.
 
     Args:
         maf_a: MAF file of cohort A.
@@ -129,7 +129,7 @@ def lollipop(
     chord_all_positions: bool = False,
     out: Path = Path("lollipop.png"),
 ) -> None:
-    """Lollipop plot with SMRs and domains for one gene.
+    """Lollipop plot with highlighted regions and domains for one gene.
 
     Args:
         maf: MAF file of the cohort.
@@ -161,7 +161,7 @@ def prot3d(
     atlas: Path | None = None,
     out: Path = Path("prot3d.png"),
 ) -> None:
-    """3D structure of one gene with SMRs and mutations.
+    """3D structure of one gene with highlighted regions and mutations.
 
     Args:
         maf: MAF file of the cohort.

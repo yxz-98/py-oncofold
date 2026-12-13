@@ -1,6 +1,6 @@
 [project]
 name = "py-oncofold"
-version = "0.1.0"
+version = "1.0.0"
 description = "Visualize mutations in 3D with highlighted regions and statistics"
 readme = "README.md"
 authors = [{ name = "Yuxiang Zhou" }]
@@ -41,6 +41,7 @@ build-backend = "uv_build"
 [tool.uv.build-backend]
 module-name = "oncofold"
 module-root = "src"
+source-exclude = [".DS_Store"]
 
 [tool.ruff]
 target-version = "py313"

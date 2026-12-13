@@ -28,9 +28,11 @@ def multipanel(
 
     Args:
         layout: Grid cells, as one of:
+
             | str: One-character cell labels, rows separated by ";", and "." for an empty cell.
                 e.g. "AB;CC"
             | list[list[str]]: Nested lists of cell labels, e.g. [["A", "B"], ["C", "C"]].
+
         plots: What to draw into each grid cell, keyed by cell label in `layout`.
             Each value is a callable that `multipanel` calls with `ax` as keyword argument alone
             that draws into that Axes. Bind other arguments first with `functools.partial`.
@@ -39,7 +41,7 @@ def multipanel(
         height_ratios: Relative row heights as in `matplotlib.pyplot.subplot_mosaic`.
         wspace: Horizontal space between grid cells, as a fraction of the mean cell width.
         hspace: Vertical space between grid cells, as a fraction of the mean cell height.
-        figsize: Figure size in inches; Uses `matplotlib` default if `None`.
+        figsize: Figure size in inches; uses `matplotlib` default if `None`.
         show_labels: If `True`, anchored to each grid cell at the top-left corner.
             For example, "AB;CC" labels grids with A, B and C.
 

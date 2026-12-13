@@ -31,6 +31,7 @@ extensions = [
     "sphinx.ext.intersphinx",
     "sphinx.ext.githubpages",
     "myst_parser",
+    "cyclopts.ext.sphinx",
 ]
 
 templates_path = ["_templates"]
@@ -41,10 +42,12 @@ default_role = "code"
 
 autosummary_generate = True
 autodoc_member_order = "bysource"
+autodoc_default_options = {"members": True}
 autodoc_typehints = "description"
 autodoc_typehints_description_target = "documented"
 napoleon_google_docstring = True
 napoleon_numpy_docstring = False
+napoleon_use_ivar = True
 
 intersphinx_mapping = {"python": ("https://docs.python.org/3", None)}
 

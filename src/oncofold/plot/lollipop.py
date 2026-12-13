@@ -1,4 +1,4 @@
-"""Lollipop plot with SMRs and domains."""
+"""Lollipop plot with highlighted regions and domains."""
 
 import re
 from typing import cast
@@ -45,15 +45,15 @@ def lollipop(
     chord_all_positions: bool = False,
     ax: Axes | None = None,
 ) -> Axes:
-    """Lollipop plot with SMRs and domains for one gene in a given cohort.
+    """Lollipop plot with highlighted regions and domains for one gene in a given cohort.
 
-    SMR bands are shaded; domains are annotated on the track. Mutations are colored
+    Highlighted regions are shaded; domains are annotated on the track. Mutations are colored
     by `var_col`. With `show_chords`, chords above the sticks connect positions that
     are in contact in the AlphaFold model. Only SNVs are shown.
 
     Args:
         mutation: `Mutation` object to plot.
-        reference: `Reference` object for annotation and SMR data.
+        reference: `Reference` object for annotation and highlighted regions.
         gene: Hugo symbol or UniProt accession to plot.
             Must be in `reference`; missing accession and length are fetched
             from HGNC and UniProt.

@@ -1,4 +1,4 @@
-"""Visualize SMR and mutation distribution in 3D structure."""
+"""Visualize highlighted regions and mutation distribution in 3D structure."""
 
 import copy
 import re
@@ -64,35 +64,35 @@ def prot3d(
     post_view_cmds: list[str] | None = None,
     ax: Axes | None = None,
 ) -> Axes:
-    """Visualize protein structure with SMR highlighting and mutations.
+    """Visualize protein structure with highlighted regions and mutations.
 
-    SMRs are turned to face the viewer, along with the ligands chosen by `ligands`.
+    Highlighted regions are turned to face the viewer, along with the ligands chosen by `ligands`.
 
     Three rendering modes, selected by `mode`:
 
     - "envelope" (default): protein as a translucent surface
-      with SMR cartoon inside. Surface is colored by InterPro domain.
-      SMR cartoon is colored by mutation tiers. Falls back to "cartoon" if no SMR.
+      with the cartoon of highlighted regions inside. Surface is colored by InterPro domain.
+      The cartoon is colored by mutation tiers. Falls back to "cartoon" if no highlighted region.
     - "cartoon": whole protein as a cartoon ribbon,
-      colored by SMR and mutation.
+      colored by highlighted region and mutation.
     - "cloud": protein as one CA sphere per residue, colored by
       InterPro domain. Mutated residues are drawn solid, with sphere radius representing
       mutation tier. Non-mutated residues are drawn with transparency.
 
     The protein's chain is determined by `loader.chain`; see `loader` below.
 
-    Cartoon colors for "envelope" and "cartoon" modes:
+    Cartoon colors for "envelope" and "cartoon" modes, inside or outside highlighted regions:
 
-        | Gray:                                        no mutation, outside SMR
-        | Blue, light to dark:                         mutation tier low to high, outside SMR
-        | Light violet ("cartoon"), gray ("envelope"): no mutation, inside SMR
-        | Purple, light to dark:                       mutation tier low to high, inside SMR
+        | Gray:                                        no mutation, outside
+        | Blue, light to dark:                         mutation tier low to high, outside
+        | Light violet ("cartoon"), gray ("envelope"): no mutation, inside
+        | Purple, light to dark:                       mutation tier low to high, inside
 
     Mutation counts at each position are binned over the whole gene into `MUT_TIERS` tiers.
 
     Args:
         mutation: `Mutation` object to plot.
-        reference: `Reference` object for annotation, SMR data and structures.
+        reference: `Reference` object for annotation, highlighted regions and structures.
             Structures not in `reference.structs` are fetched by `loader` (AlphaFold by default).
         gene: Hugo symbol or UniProt accession to plot.
             Must be in `reference`; missing accession and length are fetched

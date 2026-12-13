@@ -8,11 +8,11 @@ from ..core.stats import compare_stats, enrich_stats
 
 
 def enrich(mutation: Mutation, reference: Reference) -> EnrichResult:
-    """Test whether a cohort's mutations are enriched in each protein's SMR.
+    """Test whether a cohort's mutations are enriched in each protein's highlighted regions.
 
     Args:
         mutation: `Mutation` object to test.
-        reference: `Reference` object for annotation and SMR data.
+        reference: `Reference` object for annotation and highlighted regions.
 
     Returns:
         EnrichResult: One protein per row with columns:
@@ -58,12 +58,12 @@ def compare(
     label_a: str | None = None,
     label_b: str | None = None,
 ) -> CompareResult:
-    """Compare two cohorts' SMR mutation rates per protein.
+    """Compare two cohorts' mutation rates in highlighted regions per protein.
 
     Args:
         mutation_a: `Mutation` object to test.
         mutation_b: `Mutation` object to test.
-        reference: `Reference` object for annotation and SMR data.
+        reference: `Reference` object for annotation and highlighted regions.
         label_a: Optional label for the first cohort.
         label_b: Optional label for the second cohort.
 

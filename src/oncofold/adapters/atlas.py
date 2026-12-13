@@ -40,9 +40,9 @@ def cache_atlas(
             in the user's cache directory depending on the operating system. Generally,
             cache directory is located at:
 
-            | Linux: ~/.cache/oncofold
-            | macOS: ~/Library/Caches/oncofold
-            | Windows: %LOCALAPPDATA%/oncofold
+            | Linux: ~/.cache/oncofold/<version>
+            | macOS: ~/Library/Caches/oncofold/<version>
+            | Windows: %LOCALAPPDATA%/yxz/oncofold/Cache/<version>
 
         checksum: The checksum of the atlas file. OncoFold's atlas will be checked
             automatically and anything provided will be ignored.
