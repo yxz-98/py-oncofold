@@ -23,6 +23,8 @@ OncoFold uses the software and databases below.
 - [HGNC](https://www.genenames.org/): gene identifiers.
 - [UniProt](https://www.uniprot.org/): protein identifiers.
 
+On Windows, the `bin` folder in the ChimeraX installation directory has to be added to the `PATH` environment variable for OncoFold to find ChimeraX.
+
 OncoFold is not affiliated with, endorsed by, or associated with any of them. Each has its own license and terms of use. Users must obtain appropriate licenses separately. Using the databases requires an internet connection.
 
 ## Documentation
