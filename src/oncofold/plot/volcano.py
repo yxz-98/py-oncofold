@@ -128,6 +128,8 @@ def volcano(
 
     adjust_text(
         labels + highlight_labels,
+        x=df["x"].to_numpy(),
+        y=df["y"].to_numpy(),
         ax=ax,
         expand=(1.2, 1.2),
         max_move=None,

@@ -1,5 +1,6 @@
 """Lollipop plot with SMRs and domains."""
 
+import re
 from typing import cast
 
 import matplotlib.pyplot as plt
@@ -7,7 +8,9 @@ import numpy as np
 import polars as pl
 import seaborn as sns
 from matplotlib.axes import Axes
+from matplotlib.backend_bases import RendererBase
 from matplotlib.patches import Rectangle
+from matplotlib.text import Text
 from matplotlib.ticker import MaxNLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from mpl_toolkits.axes_grid1.axes_size import Fixed
@@ -227,16 +230,7 @@ def _draw_panel(
                 )
                 if txt.get_window_extent(renderer).width > box_px:
                     # Soft-wrap labels with greedy word packing to fit the box width
-                    words = name.split()
-                    lines, current = [], words[0]
-                    for word in words[1:]:
-                        txt.set_text(f"{current} {word}")
-                        if txt.get_window_extent(renderer).width <= box_px:
-                            current = f"{current} {word}"
-                        else:
-                            lines.append(current)
-                            current = word
-                    lines.append(current)
+                    lines = _wrap_domain_lines(txt, renderer, name.split(), " ", box_px)
 
                     # Drop "-" between name and accession if lengthy
                     if show_domain_ids:
@@ -247,7 +241,7 @@ def _draw_panel(
                             lines.append(accession)
                     txt.set_text("\n".join(lines))
 
-                    # Shrink label to fit box height
+                    # Shrink domain label to fit box height
                     box_h = abs(
                         domain_ax.transData.transform((0, 1))[1]
                         - domain_ax.transData.transform((0, 0))[1]
@@ -256,6 +250,25 @@ def _draw_panel(
                     scale = min(box_px / ext.width, box_h / ext.height)
                     if scale < 1.0:
                         txt.set_fontsize(max(5.0, DOMAIN_TEXT_PT * scale))
+
+                    # Wrap domain label text if still too wide
+                    if (
+                        DOMAIN_TEXT_PT * scale < 5.0
+                        and txt.get_window_extent(renderer).width > box_px
+                    ):
+                        best, widest, limit = [], float("inf"), box_px
+                        while True:
+                            wrapped = []
+                            for line in lines:
+                                parts = re.split(r"(?<=[_-])(?=\S)", line)
+                                wrapped += _wrap_domain_lines(txt, renderer, parts, "", limit)
+                            txt.set_text("\n".join(wrapped))
+                            ext = txt.get_window_extent(renderer)
+                            if best and (ext.height > box_h or ext.width >= widest):
+                                break
+                            best, widest = wrapped, ext.width
+                            limit = widest - 1
+                        txt.set_text("\n".join(best))
 
     # SMR shading; `end` is inclusive, residue `p` occupies [p, p + 1)
     for row in [] if highlights is None else highlights.iter_rows(named=True):
@@ -266,7 +279,7 @@ def _draw_panel(
     counts_grouped_by = ["aa_pos"] if var_col is None else ["aa_pos", var_col]
     ylim = 1
     if not mutation_df.is_empty():
-        counts = mutation_df.group_by(counts_grouped_by).agg(n=pl.len())
+        counts = mutation_df.group_by(counts_grouped_by).agg(n=pl.len()).sort(counts_grouped_by)
         var_types = (
             [None]
             if var_col is None
@@ -324,3 +337,19 @@ def _draw_panel(
 
     if legend and var_col is not None and not mutation_df.is_empty():
         panel_ax.legend(frameon=False, loc="center left", bbox_to_anchor=(1.02, 0.5), fontsize=8)
+
+
+def _wrap_domain_lines(
+    txt: Text, renderer: RendererBase, parts: list[str], sep: str, limit: float
+) -> list[str]:
+    """Join `parts` with `sep` into as few lines as possible for wrapping domain text."""
+    lines, current = [], parts[0]
+    for part in parts[1:]:
+        txt.set_text(current + sep + part)
+        if txt.get_window_extent(renderer).width <= limit:
+            current += sep + part
+        else:
+            lines.append(current)
+            current = part
+    lines.append(current)
+    return lines
